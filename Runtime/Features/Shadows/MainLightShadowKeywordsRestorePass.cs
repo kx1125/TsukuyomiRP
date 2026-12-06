@@ -1,3 +1,4 @@
+using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.RenderGraphModule;
 using UnityEngine.Rendering.Universal;
@@ -63,6 +64,8 @@ namespace Tsukuyomi.Rendering
                 bool receiveShadowsCascades = mainLightShadows && cascadesCount > 1;
 
                 graphContext.cmd.SetKeyword(MainLightShadowScreenKeyword, false);
+                graphContext.cmd.SetGlobalVector(TsukuyomiPcssScreenSpaceShadowPass.PenumbraTintId, Vector4.zero);
+                graphContext.cmd.SetGlobalFloat(TsukuyomiPcssScreenSpaceShadowPass.ShadowRampIntensityId, 0f);
                 graphContext.cmd.SetKeyword(ContactShadowsKeyword, false);
                 graphContext.cmd.SetKeyword(MainLightShadowsKeyword, receiveShadowsNoCascade);
                 graphContext.cmd.SetKeyword(MainLightShadowCascadesKeyword, receiveShadowsCascades);

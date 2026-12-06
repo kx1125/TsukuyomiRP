@@ -10,6 +10,7 @@
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DBuffer.hlsl"
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiLightingData.hlsl"
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiEvaluateMaterial.hlsl"
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiPcssShadow.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Toon/ToonBRDFData.hlsl"
 
@@ -17,11 +18,40 @@
     #define TSUKUYOMI_EVALUATE_AO_MULTI_BOUNCE 1
 #endif
 
+float4 _TsukuyomiPcssPenumbraTint;
+
 half3 TsukuyomiToonRamp(float value, float position, float smoothness, half shadowAttenuation)
 {
-    float ndotlRemap = smoothstep(position - smoothness, position + smoothness, value);
-    half lit = min(ndotlRemap, shadowAttenuation);
-    return lerp(_ShadowColor.rgb, 1, lit);
+    half normalLight = smoothstep(position - smoothness, position + smoothness, value);
+    return lerp(_ShadowColor.rgb, 1.0h, min(normalLight, shadowAttenuation));
+}
+
+Light TsukuyomiGetToonMainLight(InputData inputData, half4 shadowMask, out half4 diffuseOverride)
+{
+    diffuseOverride = 0.0h;
+#if TSUKUYOMI_PCSS_SCREEN_SHADOWS
+    TsukuyomiPcssShadow shadow;
+    Light light = TsukuyomiGetPcssMainLight(inputData, shadowMask, shadow);
+    half normalLight = dot(inputData.normalWS, light.direction) * 0.5h + 0.5h;
+    UNITY_BRANCH
+    if (_TsukuyomiPcssShadowRampIntensity > 0.0 && shadow.strength > 0.0)
+    {
+        half3 unshadowed = TsukuyomiToonRamp(normalLight, _ShadowPosition, _ShadowSmoothness, 1.0h);
+        half3 baked = TsukuyomiToonRamp(normalLight, _ShadowPosition, _ShadowSmoothness, shadow.baked);
+        half3 response = TsukuyomiEvaluatePcssDiffuseShadow(shadow, unshadowed, baked);
+        diffuseOverride = half4(response, _TsukuyomiPcssShadowRampIntensity);
+    }
+    else
+    {
+        float band = 4.0 * shadow.visibility * (1.0 - shadow.visibility);
+        band = lerp(band, band * band, _TsukuyomiPcssPenumbraTint.w);
+        half3 tint = 1.0 + _TsukuyomiPcssPenumbraTint.rgb * (band * shadow.strength * (1.0 - shadow.fade));
+        diffuseOverride = half4(TsukuyomiToonRamp(normalLight, _ShadowPosition, _ShadowSmoothness, light.shadowAttenuation) * tint, 1.0h);
+    }
+    return light;
+#else
+    return GetMainLight(inputData.shadowCoord, inputData.positionWS, shadowMask);
+#endif
 }
 
 half3 SpecularLightingToon(ToonBRDFData brdfData, half3 normalWS, half3 lightDirectionWS, half3 viewDirectionWS)
@@ -116,7 +146,7 @@ half3 TsukuyomiLightingToon(ToonBRDFData brdfData, ToonBRDFData brdfDataClearCoa
     half3 lightColor, float3 lightDirectionWS,
     float distanceAttenuation, half shadowAttenuation, half occlusion,
     float3 normalWS, float3 viewDirectionWS, float3 positionWS, float2 normalizedScreenSpaceUV,
-    half clearCoatMask,TsukuyomiBRDFOcclusionFactor aoFactor)
+    half clearCoatMask,TsukuyomiBRDFOcclusionFactor aoFactor, half4 diffuseOverride = 0.0h)
 {
     half NdotL = dot(normalWS, lightDirectionWS);
     half3 NdotLRemap = TsukuyomiToonRamp(NdotL * 0.5 + 0.5, _ShadowPosition, _ShadowSmoothness, shadowAttenuation);
@@ -124,7 +154,7 @@ half3 TsukuyomiLightingToon(ToonBRDFData brdfData, ToonBRDFData brdfDataClearCoa
     // The diffuse ramp replaces Lambert's cosine; multiplying it by NdotL again
     // would darken the lit band and introduce negative back-facing illumination.
     half3 radiance = lightColor * distanceAttenuation;
-    half3 diffuseTerm = brdfData.diffuse * NdotLRemap;
+    half3 diffuseTerm = brdfData.diffuse * lerp(NdotLRemap, diffuseOverride.rgb, diffuseOverride.a);
     half3 specularAttenuation = NdotLRemap;
     half3 specularTerm = SpecularLightingToon(brdfData, normalWS, lightDirectionWS, viewDirectionWS);
 
@@ -178,13 +208,13 @@ half3 TsukuyomiLightingToon(ToonBRDFData brdfData, ToonBRDFData brdfDataClearCoa
 }
 
 half3 TsukuyomiLightingToon(ToonBRDFData brdfData, ToonBRDFData brdfDataClearCoat, Light light,
-    InputData inputData, ToonSurfaceData surfaceData,TsukuyomiBRDFOcclusionFactor aoFactor)
+    InputData inputData, ToonSurfaceData surfaceData,TsukuyomiBRDFOcclusionFactor aoFactor, half4 diffuseOverride = 0.0h)
 {
     return TsukuyomiLightingToon(brdfData, brdfDataClearCoat,
         light.color, light.direction,
         light.distanceAttenuation, light.shadowAttenuation, surfaceData.occlusion,
         inputData.normalWS, inputData.viewDirectionWS,inputData.positionWS, inputData.normalizedScreenSpaceUV,
-        surfaceData.clearCoatMask, aoFactor);
+        surfaceData.clearCoatMask, aoFactor, diffuseOverride);
 }
 
 half4 TsukuyomiFragmentToon(InputData inputData, ToonSurfaceData surfaceData)
@@ -207,6 +237,7 @@ half4 TsukuyomiFragmentToon(InputData inputData, ToonSurfaceData surfaceData)
     ToonBRDFData brdfDataClearCoat = CreateToonClearCoatBRDFData(surfaceData, brdfData);
     half4 shadowMask = CalculateShadowMask(inputData);
     AmbientOcclusionFactor aoFactor = TsukuyomiGetScreenSpaceAmbientOcclusion(inputData.normalizedScreenSpaceUV);
+    half screenVisibility = aoFactor.indirectAmbientOcclusion;
     aoFactor.indirectAmbientOcclusion = min(aoFactor.indirectAmbientOcclusion, surfaceData.occlusion);
 
 #if TSUKUYOMI_EVALUATE_AO_MULTI_BOUNCE
@@ -217,13 +248,14 @@ half4 TsukuyomiFragmentToon(InputData inputData, ToonSurfaceData surfaceData)
     #endif
     float NdotV = max(saturate(dot(inputData.normalWS, inputData.viewDirectionWS)), 0.00001);
     TsukuyomiBRDFOcclusionFactor brdfOcclusionFactor = TsukuyomiCreateBRDFOcclusionFactorMultiBounce(aoFactor, NdotV, brdfData.perceptualRoughness,
-        surfaceData.occlusion, brdfDiffuse, surfaceData.occlusion, brdfData.specular);
+        surfaceData.occlusion, brdfDiffuse, surfaceData.occlusion, brdfData.specular, screenVisibility);
 #else
-    TsukuyomiBRDFOcclusionFactor brdfOcclusionFactor = TsukuyomiCreateBRDFOcclusionFactor(aoFactor);
+    TsukuyomiBRDFOcclusionFactor brdfOcclusionFactor = TsukuyomiCreateBRDFOcclusionFactor(aoFactor, screenVisibility, surfaceData.occlusion);
 #endif
 
     uint meshRenderingLayers = GetMeshRenderingLayer();
-    Light mainLight = GetMainLight(inputData.shadowCoord, inputData.positionWS, shadowMask);
+    half4 mainDiffuseOverride;
+    Light mainLight = TsukuyomiGetToonMainLight(inputData, shadowMask, mainDiffuseOverride);
 
     MixRealtimeAndBakedGI(mainLight, inputData.normalWS, inputData.bakedGI);
 
@@ -237,7 +269,7 @@ half4 TsukuyomiFragmentToon(InputData inputData, ToonSurfaceData surfaceData)
 #endif
     {
         lightingData.mainLightColor = TsukuyomiLightingToon(brdfData, brdfDataClearCoat,
-            mainLight, inputData, surfaceData, brdfOcclusionFactor);
+            mainLight, inputData, surfaceData, brdfOcclusionFactor, mainDiffuseOverride);
     }
 
 #if defined(_ADDITIONAL_LIGHTS)

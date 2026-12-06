@@ -2,6 +2,14 @@
 
 All notable changes to this package are documented in this file.
 
+## [0.4.1] - 2026-12-06
+
+### Added
+
+- PCSS supports a shadow gradient for main-light diffuse shading on PBR and Toon materials. Set the gradient on the Pass or override it in a Volume. With positive gradient intensity and no assigned texture, PCSS uses the pipeline's bundled `PcssShadowRamp.png`.
+- GTAO supports a gradient from fully occluded to open for direct and indirect diffuse lighting, with separate controls for the gradient and its intensity on the Pass and Volume.
+- The new Gradient Ramp asset stores its editable gradient and baked texture together. Create or edit it from the Inspector, with undo and redo support.
+
 ## [0.4.0] - 2026-11-09
 
 ### Added

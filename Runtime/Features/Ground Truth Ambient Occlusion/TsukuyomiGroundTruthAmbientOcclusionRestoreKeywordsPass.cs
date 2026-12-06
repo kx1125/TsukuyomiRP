@@ -29,6 +29,7 @@ namespace Tsukuyomi.Rendering
                 graphContext.cmd.SetKeyword(
                     TsukuyomiGroundTruthAmbientOcclusionPass.ScreenSpaceOcclusionGlobalKeyword,
                     false);
+                graphContext.cmd.SetGlobalFloat(TsukuyomiGroundTruthAmbientOcclusionPass.GradientIntensityId, 0f);
             });
         }
     }

@@ -41,6 +41,17 @@ namespace Tsukuyomi.Rendering
         [Range(1, 32)]
         public int PcssPenumbraMaskScale = 4;
 
+        internal static readonly Color DefaultPenumbraTint = new(1f, 0.65f, 0.45f);
+        [Tooltip("Gradient from full shadow to full light. Leave empty to use the pipeline shadow ramp. A camera Volume can override this gradient.")]
+        public GradientRamp ShadowGradient;
+        [Range(0f, 1f)] public float GradientIntensity = 1f;
+
+        // Read older profiles until an editable gradient has been assigned.
+        [HideInInspector] public Texture2D ShadowRamp;
+        [HideInInspector] public Color PenumbraTint = DefaultPenumbraTint;
+        [HideInInspector] public float PenumbraTintIntensity;
+        [HideInInspector] public float PenumbraTintSharpness = 1f;
+
         [field: NonSerialized] public TsukuyomiPcssResolvedSettings ShadowSettings { get; private set; }
         public override void Build(PassPlanBuilder plan) => ShadowDependencies.RequireComposition(plan);
         public override void PrepareRecording(in PassCameraContext context, ref RenderingData data)
@@ -88,6 +99,9 @@ namespace Tsukuyomi.Rendering
             Shader.SetGlobalTexture(PenumbraMaskTexId, Texture2D.blackTexture);
             Shader.SetGlobalVector(PenumbraMaskTexelSizeId, Vector4.zero);
             Shader.SetGlobalFloat(EnablePcssId, 0f);
+            Shader.SetGlobalVector(PenumbraTintId, Vector4.zero);
+            Shader.SetGlobalFloat(ShadowRampIntensityId, 0f);
+            Shader.SetGlobalTexture(ShadowRampId, Texture2D.whiteTexture);
             Shader.SetGlobalFloat(EnableMainLightShadowId, 0f);
             Shader.SetGlobalFloat("_TsukuyomiEnablePerObjectShadow", 0f);
         }
@@ -102,6 +116,9 @@ namespace Tsukuyomi.Rendering
         private static readonly int ContactShadowMapId = Shader.PropertyToID("_ContactShadowMap");
         private static readonly int BaseScreenSpaceShadowmapTextureId = Shader.PropertyToID("_TsukuyomiBaseScreenSpaceShadowmapTexture");
         private static readonly int EnablePcssId = Shader.PropertyToID("_TsukuyomiEnablePCSS");
+        internal static readonly int PenumbraTintId = Shader.PropertyToID("_TsukuyomiPcssPenumbraTint");
+        internal static readonly int ShadowRampIntensityId = Shader.PropertyToID("_TsukuyomiPcssShadowRampIntensity");
+        private static readonly int ShadowRampId = Shader.PropertyToID("_TsukuyomiPcssShadowRamp");
         private static readonly int EnableMainLightShadowId = Shader.PropertyToID("_TsukuyomiEnableMainLightShadow");
         private static readonly int PenumbraMaskTexId = Shader.PropertyToID("_TsukuyomiPenumbraMaskTex");
         private static readonly int PenumbraMaskTexelSizeId = Shader.PropertyToID("_TsukuyomiPenumbraMaskTex_TexelSize");
@@ -262,6 +279,9 @@ namespace Tsukuyomi.Rendering
             public Material ScreenSpaceShadowsMaterial;
             public UniversalCameraData CameraData;
             public bool EnablePcss;
+            public Vector4 PenumbraTint;
+            public Texture ShadowRamp;
+            public float ShadowRampIntensity;
             public bool UseOfficialScreenSpaceShadows;
             public bool EnableContactShadows;
             public bool EnablePerObjectShadows;
@@ -346,10 +366,18 @@ namespace Tsukuyomi.Rendering
             passData.ContactShadowMap = contactShadowMap;
             passData.ScreenSpaceShadowsMaterial = screenSpaceShadowsMaterial;
             passData.EnablePcss = enablePcss;
+            passData.PenumbraTint = enablePcss ? _settings.PenumbraTint : Vector4.zero;
+            passData.ShadowRamp = _settings.ShadowRamp;
+            passData.ShadowRampIntensity = enablePcss && _settings.ShadowRamp != null ? _settings.TintIntensity : 0f;
             passData.EnablePerObjectShadows = enablePerObjectShadows;
 
             context.SetRenderFunc(passData, static (state, graphContext) =>
             {
+                graphContext.cmd.SetGlobalVector(PenumbraTintId, state.PenumbraTint);
+                graphContext.cmd.SetGlobalFloat(ShadowRampIntensityId, state.ShadowRampIntensity);
+                if (state.ShadowRampIntensity > 0f)
+                    graphContext.cmd.SetGlobalTexture(ShadowRampId, new RenderTargetIdentifier(state.ShadowRamp));
+                graphContext.cmd.SetGlobalFloat(EnablePcssId, state.EnablePcss ? 1f : 0f);
                 if (state.EnablePcss)
                 {
                     using (new ProfilingScope(graphContext.cmd, _pcssPenumbraSampler))
@@ -385,7 +413,6 @@ namespace Tsukuyomi.Rendering
 
                     if (state.EnablePcss)
                     {
-                        graphContext.cmd.SetGlobalFloat(EnablePcssId, 1.0f);
                         graphContext.cmd.SetGlobalTexture(PenumbraMaskTexId, state.PenumbraMask);
                         if (state.EnableContactShadows)
                             graphContext.cmd.SetGlobalTexture(ContactShadowMapId, state.ContactShadowMap);

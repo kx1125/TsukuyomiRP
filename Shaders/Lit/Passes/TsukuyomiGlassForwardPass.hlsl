@@ -237,7 +237,8 @@ half3 GlassEvaluateDirectSpecular(InputData inputData, SurfaceData surfaceData)
     InitializeBRDFData(surfaceData, brdfData);
     BRDFData brdfDataClearCoat = CreateClearCoatBRDFData(surfaceData, brdfData);
     half4 shadowMask = CalculateShadowMask(inputData);
-    AmbientOcclusionFactor aoFactor = TsukuyomiCreateAmbientOcclusionFactor(inputData, surfaceData);
+    half screenVisibility;
+    AmbientOcclusionFactor aoFactor = TsukuyomiCreateAmbientOcclusionFactor(inputData, surfaceData, screenVisibility);
 
 #if TSUKUYOMI_EVALUATE_AO_MULTI_BOUNCE
     #ifdef _SPECULAR_SETUP
@@ -253,9 +254,10 @@ half3 GlassEvaluateDirectSpecular(InputData inputData, SurfaceData surfaceData)
         surfaceData.occlusion,
         brdfDiffuse,
         surfaceData.occlusion,
-        brdfData.specular);
+        brdfData.specular,
+        screenVisibility);
 #else
-    TsukuyomiBRDFOcclusionFactor brdfOcclusionFactor = TsukuyomiCreateBRDFOcclusionFactor(aoFactor);
+    TsukuyomiBRDFOcclusionFactor brdfOcclusionFactor = TsukuyomiCreateBRDFOcclusionFactor(aoFactor, screenVisibility, surfaceData.occlusion);
 #endif
 
     uint meshRenderingLayers = GetMeshRenderingLayer();

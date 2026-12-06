@@ -22,6 +22,10 @@ namespace Tsukuyomi.Rendering
         [Range(0.0f, 1.0f)]
         public float GtaoDirectLightingStrength = 0.25f;
 
+        [InspectorName("AO Gradient"), Tooltip("Diffuse occlusion color from fully occluded (left) to open (right).")]
+        public GradientRamp AoGradient;
+        [Range(0f, 1f)] public float GradientIntensity = 1f;
+
         [Range(0.25f, 5.0f)]
         public float GtaoRadius = 2.0f;
 
@@ -66,7 +70,12 @@ namespace Tsukuyomi.Rendering
                 && Configure(_defaults, context.Volumes?.GetComponent<TsukuyomiGroundTruthAmbientOcclusionVolume>());
         }
         public override void Deactivate(Camera camera)
-        { _prepared = false; Shader.DisableKeyword("_SCREEN_SPACE_OCCLUSION"); Shader.SetGlobalTexture("_ScreenSpaceOcclusionTexture", Texture2D.whiteTexture); }
+        {
+            _prepared = false;
+            Shader.DisableKeyword(ScreenSpaceOcclusionKeywordName);
+            Shader.SetGlobalTexture(ScreenSpaceOcclusionTextureId, Texture2D.whiteTexture);
+            Shader.SetGlobalFloat(GradientIntensityId, 0f);
+        }
 
         private const int TileSize = 8;
         private const string TracingKernelName = "GTAOMain";
@@ -84,6 +93,8 @@ namespace Tsukuyomi.Rendering
         private static readonly int OcclusionTextureId = Shader.PropertyToID("_OcclusionTexture");
         private static readonly int ScreenSpaceOcclusionTextureId = Shader.PropertyToID("_ScreenSpaceOcclusionTexture");
         private static readonly int AmbientOcclusionParamId = Shader.PropertyToID("_AmbientOcclusionParam");
+        private static readonly int GradientTextureId = Shader.PropertyToID("_TsukuyomiGtaoGradient");
+        internal static readonly int GradientIntensityId = Shader.PropertyToID("_TsukuyomiGtaoGradientIntensity");
         private static readonly int AOBufferSizeId = Shader.PropertyToID("_AOBufferSize");
         private static readonly int AOParams0Id = Shader.PropertyToID("_AOParams0");
         private static readonly int AOParams1Id = Shader.PropertyToID("_AOParams1");
@@ -219,6 +230,8 @@ namespace Tsukuyomi.Rendering
             public TextureHandle FinalAO;
             public PreparedAOParameters AoParameters;
             public Vector4 AmbientOcclusionParam;
+            public Texture2D GradientTexture;
+            public float GradientIntensity;
             public ComputeShader Tracing;
             public ComputeShader Denoise;
             public ComputeShader Upsample;
@@ -270,6 +283,8 @@ namespace Tsukuyomi.Rendering
                     "_ScreenSpaceOcclusionTexture", FilterMode.Bilinear, randomWrite: true, clearColor: Color.white), AccessFlags.ReadWrite);
             passData.AoParameters = PrepareVariables(context, aoWidth, aoHeight, downsampleDivider);
             passData.AmbientOcclusionParam = new(1.0f, 0.0f, 0.0f, _settings.DirectLightingStrength);
+            passData.GradientTexture = _settings.GradientTexture;
+            passData.GradientIntensity = _settings.GradientIntensity;
 
             passData.Tracing = _tracingComputeShader;
             passData.Denoise = _spatialDenoiseComputeShader;
@@ -337,6 +352,9 @@ namespace Tsukuyomi.Rendering
                 }
 
                 graphContext.cmd.SetGlobalVector(AmbientOcclusionParamId, state.AmbientOcclusionParam);
+                if (state.GradientIntensity > 0f)
+                    graphContext.cmd.SetGlobalTexture(GradientTextureId, new RenderTargetIdentifier(state.GradientTexture));
+                graphContext.cmd.SetGlobalFloat(GradientIntensityId, state.GradientIntensity);
             }, _profilingSampler);
         }
 

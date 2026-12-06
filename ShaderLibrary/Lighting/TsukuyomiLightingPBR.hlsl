@@ -10,6 +10,7 @@
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DBuffer.hlsl"
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiLightingData.hlsl"
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiEvaluateMaterial.hlsl"
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiPcssShadow.hlsl"
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiBRDF.hlsl"
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiGlobalIllumination.hlsl"
 
@@ -52,7 +53,7 @@ half3 TsukuyomiLightingPhysicallyBased(BRDFData brdfData, BRDFData brdfDataClear
     float lightAttenuation, half occlusion,
     half3 normalWS, half3 viewDirectionWS,
     half clearCoatMask, bool specularHighlightsOff,
-    TsukuyomiBRDFOcclusionFactor aoFactor)
+    TsukuyomiBRDFOcclusionFactor aoFactor, half3 diffuseShadow = 1.0h, half specularShadow = 1.0h)
 {
     float3 halfDir = SafeNormalize(float3(viewDirectionWS) + float3(lightDirectionWS));
     half NdotL = dot(normalWS, lightDirectionWS);
@@ -75,18 +76,19 @@ half3 TsukuyomiLightingPhysicallyBased(BRDFData brdfData, BRDFData brdfDataClear
     half3 diffuseTerm = lerp(brdfData.diffuse, roughDiffuseTerm, saturate(_RoughDiffuseStrength));
 #endif
 
-    half3 brdf = diffuseTerm * aoFactor.directAmbientOcclusion;
+    half3 brdf = diffuseTerm * aoFactor.directAmbientOcclusion * diffuseShadow;
 
 #ifndef _SPECULARHIGHLIGHTS_OFF
     [branch] if (!specularHighlightsOff)
     {
-        brdf += TsukuyomiLitSpecular(brdfData, normalWS, lightDirectionWS, viewDirectionWS) * aoFactor.directSpecularOcclusion;
+        half3 specularVisibility = aoFactor.directSpecularOcclusion * specularShadow;
+        brdf += TsukuyomiLitSpecular(brdfData, normalWS, lightDirectionWS, viewDirectionWS) * specularVisibility;
 
         #if defined(_CLEARCOAT) || defined(_CLEARCOATMAP)
         half brdfCoat = kDielectricSpec.r * DirectBRDFSpecular(brdfDataClearCoat, normalWS, lightDirectionWS, viewDirectionWS);
         half NoV = saturate(dot(normalWS, viewDirectionWS));
         half coatFresnel = kDielectricSpec.x + kDielectricSpec.a * Pow4(1.0h - NoV);
-        brdf = brdf * (1.0h - clearCoatMask * coatFresnel) + brdfCoat * clearCoatMask * aoFactor.directSpecularOcclusion;
+        brdf = brdf * (1.0h - clearCoatMask * coatFresnel) + brdfCoat * clearCoatMask * specularVisibility;
         #endif
     }
 #endif
@@ -126,7 +128,8 @@ half4 TsukuyomiFragmentPBR(InputData inputData, SurfaceData surfaceData)
 
     BRDFData brdfDataClearCoat = CreateClearCoatBRDFData(surfaceData, brdfData);
     half4 shadowMask = CalculateShadowMask(inputData);
-    AmbientOcclusionFactor aoFactor = TsukuyomiCreateAmbientOcclusionFactor(inputData, surfaceData);
+    half screenVisibility;
+    AmbientOcclusionFactor aoFactor = TsukuyomiCreateAmbientOcclusionFactor(inputData, surfaceData, screenVisibility);
 
 #if TSUKUYOMI_EVALUATE_AO_MULTI_BOUNCE
     #ifdef _SPECULAR_SETUP
@@ -136,13 +139,18 @@ half4 TsukuyomiFragmentPBR(InputData inputData, SurfaceData surfaceData)
     #endif
     float NdotV = max(saturate(dot(inputData.normalWS, inputData.viewDirectionWS)), 0.00001);
     TsukuyomiBRDFOcclusionFactor brdfOcclusionFactor = TsukuyomiCreateBRDFOcclusionFactorMultiBounce(aoFactor, NdotV, brdfData.perceptualRoughness,
-        surfaceData.occlusion, brdfDiffuse, surfaceData.occlusion, brdfData.specular);
+        surfaceData.occlusion, brdfDiffuse, surfaceData.occlusion, brdfData.specular, screenVisibility);
 #else
-    TsukuyomiBRDFOcclusionFactor brdfOcclusionFactor = TsukuyomiCreateBRDFOcclusionFactor(aoFactor);
+    TsukuyomiBRDFOcclusionFactor brdfOcclusionFactor = TsukuyomiCreateBRDFOcclusionFactor(aoFactor, screenVisibility, surfaceData.occlusion);
 #endif
 
     uint meshRenderingLayers = GetMeshRenderingLayer();
+#if TSUKUYOMI_PCSS_SCREEN_SHADOWS
+    TsukuyomiPcssShadow shadow;
+    Light mainLight = TsukuyomiGetPcssMainLight(inputData, shadowMask, shadow);
+#else
     Light mainLight = GetMainLight(inputData.shadowCoord, inputData.positionWS, shadowMask);
+#endif
 
     MixRealtimeAndBakedGI(mainLight, inputData.normalWS, inputData.bakedGI);
 
@@ -156,8 +164,22 @@ half4 TsukuyomiFragmentPBR(InputData inputData, SurfaceData surfaceData)
     if (IsMatchingLightLayer(mainLight.layerMask, meshRenderingLayers))
 #endif
     {
+#if TSUKUYOMI_PCSS_SCREEN_SHADOWS
+        half3 diffuseShadow = mainLight.shadowAttenuation;
+        UNITY_BRANCH
+        if (_TsukuyomiPcssShadowRampIntensity > 0.0 && shadow.strength > 0.0)
+        {
+            half3 rampShadow = TsukuyomiEvaluatePcssDiffuseShadow(shadow, 1.0h, shadow.baked);
+            diffuseShadow = lerp(diffuseShadow, rampShadow, _TsukuyomiPcssShadowRampIntensity);
+        }
+        lightingData.mainLightColor = TsukuyomiLightingPhysicallyBased(brdfData, brdfDataClearCoat,
+            mainLight.color, mainLight.direction, mainLight.distanceAttenuation, surfaceData.occlusion,
+            inputData.normalWS, inputData.viewDirectionWS, surfaceData.clearCoatMask, specularHighlightsOff,
+            brdfOcclusionFactor, diffuseShadow, mainLight.shadowAttenuation);
+#else
         lightingData.mainLightColor = TsukuyomiLightingPhysicallyBased(brdfData, brdfDataClearCoat,
             mainLight, inputData, surfaceData, specularHighlightsOff, brdfOcclusionFactor);
+#endif
     }
 
 #if defined(_ADDITIONAL_LIGHTS)

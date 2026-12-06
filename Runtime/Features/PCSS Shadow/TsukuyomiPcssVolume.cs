@@ -18,6 +18,15 @@ namespace Tsukuyomi.Rendering
         public NoInterpMinFloatParameter maxSamplingDistance = new(0.1f, 0.0f);
         public NoInterpMinFloatParameter minFilterSizeTexels = new(1.0f, 0.0f);
         public NoInterpClampedIntParameter penumbraMaskScale = new(4, 1, 32);
+        [Tooltip("Override the Pass gradient from full shadow (left) to full light (right). With no assigned ramp, the pipeline supplies its default texture.")]
+        public GradientRampParameter shadowGradient = new(null);
+        [InspectorName("Gradient Intensity")]
+        public ClampedFloatParameter penumbraTintIntensity = new(1f, 0f, 1f);
+
+        // Keep existing Volume profiles and their overrides readable.
+        [HideInInspector] public Texture2DParameter shadowRamp = new(null);
+        [HideInInspector] public ColorParameter penumbraTint = new(PcssPass.DefaultPenumbraTint, hdr: false, showAlpha: false, showEyeDropper: true);
+        [HideInInspector] public ClampedFloatParameter penumbraTintSharpness = new(1f, 0f, 1f);
     }
 
     public readonly struct TsukuyomiPcssResolvedSettings
@@ -32,6 +41,11 @@ namespace Tsukuyomi.Rendering
         public readonly float MaxSamplingDistance;
         public readonly float MinFilterSizeTexels;
         public readonly int PenumbraMaskScale;
+        // RGB is the intensity-weighted offset from white in the rendering color space.
+        // W controls the interpolation between the broad and squared bands.
+        internal readonly Vector4 PenumbraTint;
+        internal readonly Texture ShadowRamp;
+        internal readonly float TintIntensity;
 
         private TsukuyomiPcssResolvedSettings(PcssPass profile, TsukuyomiPcssVolume volume)
         {
@@ -45,6 +59,29 @@ namespace Tsukuyomi.Rendering
             MaxSamplingDistance = Resolve(volume?.maxSamplingDistance, profile.PcssMaxSamplingDistance);
             MinFilterSizeTexels = Resolve(volume?.minFilterSizeTexels, profile.PcssMinFilterSizeTexels);
             PenumbraMaskScale = Resolve(volume?.penumbraMaskScale, profile.PcssPenumbraMaskScale);
+            Color color = volume != null && volume.penumbraTint.overrideState ? volume.penumbraTint.value : profile.PenumbraTint;
+            if (QualitySettings.activeColorSpace == ColorSpace.Linear)
+                color = color.linear;
+            GradientRamp gradient = volume != null && volume.shadowGradient.overrideState ? volume.shadowGradient.value : null;
+            if (gradient == null || gradient.Texture == null)
+                gradient = profile.ShadowGradient;
+            ShadowRamp = gradient != null ? gradient.Texture : null;
+
+            float intensity = profile.GradientIntensity;
+            if (ShadowRamp == null)
+            {
+                ShadowRamp = volume != null && volume.shadowRamp.overrideState ? volume.shadowRamp.value : null;
+                if (ShadowRamp == null)
+                    ShadowRamp = profile.ShadowRamp;
+                if (ShadowRamp != null)
+                    intensity = profile.PenumbraTintIntensity;
+            }
+            TintIntensity = Mathf.Clamp01(Resolve(volume?.penumbraTintIntensity, intensity));
+            if (ShadowRamp == null && Enabled && TintIntensity > 0f && TsukuyomiRenderPipelineResourcesProvider.TryGet(out var resources))
+                ShadowRamp = resources.PcssShadowRamp;
+
+            float sharpness = Mathf.Clamp01(Resolve(volume?.penumbraTintSharpness, profile.PenumbraTintSharpness));
+            PenumbraTint = new Vector4((color.r - 1f) * TintIntensity, (color.g - 1f) * TintIntensity, (color.b - 1f) * TintIntensity, sharpness);
         }
 
         public static TsukuyomiPcssResolvedSettings From(PcssPass profile, TsukuyomiPcssVolume volume)

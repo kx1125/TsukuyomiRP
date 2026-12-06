@@ -15,6 +15,7 @@ MonoBehaviour:
   openPBRResources: {fileID: 11400000, guid: 4d13c097732f51478ec48249595c76e2, type: 2}
   screenSpacePcssShadowsShader: {fileID: 4800000, guid: 1acb1e57c8dd4559b4910e5fcb8a37d5, type: 3}
   screenSpacePcssShadowsMaterial: {fileID: 2100000, guid: 7c0e12d7d1b54893a9cab4f3236b00c5, type: 2}
+  pcssShadowRamp: {fileID: 2800000, guid: c3d9e855848bbe74587003ea31dd1550, type: 3}
   screenSpaceShadowsShader: {fileID: 4800000, guid: 0f854b35a0cf61a429bd5dcfea30eddd, type: 3}
   screenSpaceShadowsMaterial: {fileID: 0}
   contactShadowsComputeShader: {fileID: 7200000, guid: de2f6c7050c37604d9f114c249b1150e, type: 3}

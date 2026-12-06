@@ -39,6 +39,24 @@ struct TsukuyomiBRDFOcclusionFactor
     half3 directSpecularOcclusion;
 };
 
+TEXTURE2D(_TsukuyomiGtaoGradient);
+half _TsukuyomiGtaoGradientIntensity;
+
+void TsukuyomiApplyGtaoGradient(inout TsukuyomiBRDFOcclusionFactor ao,
+    half screenVisibility, half3 materialDiffuseAO)
+{
+#if defined(_SCREEN_SPACE_OCCLUSION) && TSUKUYOMI_SURFACE_TYPE_RECEIVE_OCCLUSION && !TSUKUYOMI_NOT_RECEIVE_OCCLUSION
+    [branch] if (_TsukuyomiGtaoGradientIntensity > 0.0h && IsLightingFeatureEnabled(DEBUGLIGHTINGFEATUREFLAGS_AMBIENT_OCCLUSION))
+    {
+        half3 ramp = SAMPLE_TEXTURE2D_LOD(_TsukuyomiGtaoGradient, sampler_LinearClamp, float2(screenVisibility, 0.5), 0).rgb;
+        half directWeight = saturate(_AmbientOcclusionParam.w * TSUKUYOMI_AMBIENT_OCCLUSION_INTENSITY);
+        ao.directAmbientOcclusion = lerp(ao.directAmbientOcclusion, lerp(1.0h, ramp, directWeight), _TsukuyomiGtaoGradientIntensity);
+        // Apply the same material AO limit as the grayscale path, independently of the ramp lookup.
+        ao.indirectAmbientOcclusion = lerp(ao.indirectAmbientOcclusion, min(materialDiffuseAO, ramp), _TsukuyomiGtaoGradientIntensity);
+    }
+#endif
+}
+
 void TsukuyomiSpecularOcclusionMultiBounce(inout TsukuyomiBRDFOcclusionFactor aoFactor, float NdotV,
     float perceptualRoughness, float specularOcclusionFromData, float3 fresnel0)
 {
@@ -75,13 +93,21 @@ TsukuyomiBRDFOcclusionFactor TsukuyomiCreateBRDFOcclusionFactor(AmbientOcclusion
     return brdfOcclusionFactor;
 }
 
+TsukuyomiBRDFOcclusionFactor TsukuyomiCreateBRDFOcclusionFactor(AmbientOcclusionFactor aoFactor, half screenVisibility, half materialAO)
+{
+    TsukuyomiBRDFOcclusionFactor result = TsukuyomiCreateBRDFOcclusionFactor(aoFactor);
+    TsukuyomiApplyGtaoGradient(result, screenVisibility, materialAO.xxx);
+    return result;
+}
+
 TsukuyomiBRDFOcclusionFactor TsukuyomiCreateBRDFOcclusionFactorMultiBounce(AmbientOcclusionFactor aoFactor, float NdotV,
     float perceptualRoughness, float ambientOcclusionFromData, float3 diffuseColor,
-    float specularOcclusionFromData, float3 fresnel0)
+    float specularOcclusionFromData, float3 fresnel0, half screenVisibility)
 {
     TsukuyomiBRDFOcclusionFactor brdfOcclusionFactor = TsukuyomiCreateBRDFOcclusionFactor(aoFactor);
     TsukuyomiSpecularOcclusionMultiBounce(brdfOcclusionFactor, NdotV, perceptualRoughness, specularOcclusionFromData, fresnel0);
     TsukuyomiDiffuseOcclusionMultiBounce(brdfOcclusionFactor, ambientOcclusionFromData, diffuseColor);
+    TsukuyomiApplyGtaoGradient(brdfOcclusionFactor, screenVisibility, GTAOMultiBounce(ambientOcclusionFromData, diffuseColor));
 
     if (!IsLightingFeatureEnabled(DEBUGLIGHTINGFEATUREFLAGS_AMBIENT_OCCLUSION))
     {
@@ -92,6 +118,14 @@ TsukuyomiBRDFOcclusionFactor TsukuyomiCreateBRDFOcclusionFactorMultiBounce(Ambie
     }
 
     return brdfOcclusionFactor;
+}
+
+// Callers with separate material AO already supply the uncombined screen visibility.
+TsukuyomiBRDFOcclusionFactor TsukuyomiCreateBRDFOcclusionFactorMultiBounce(AmbientOcclusionFactor screenAO, float NdotV,
+    float perceptualRoughness, float materialAO, float3 diffuseColor, float specularAO, float3 fresnel0)
+{
+    return TsukuyomiCreateBRDFOcclusionFactorMultiBounce(screenAO, NdotV, perceptualRoughness, materialAO,
+        diffuseColor, specularAO, fresnel0, screenAO.indirectAmbientOcclusion);
 }
 
 half TsukuyomiSampleAmbientOcclusion(float2 normalizedScreenSpaceUV)
@@ -131,11 +165,18 @@ AmbientOcclusionFactor TsukuyomiGetScreenSpaceAmbientOcclusion(float2 normalized
     return aoFactor;
 }
 
-AmbientOcclusionFactor TsukuyomiCreateAmbientOcclusionFactor(InputData inputData, SurfaceData surfaceData)
+AmbientOcclusionFactor TsukuyomiCreateAmbientOcclusionFactor(InputData inputData, SurfaceData surfaceData, out half screenVisibility)
 {
     AmbientOcclusionFactor aoFactor = TsukuyomiGetScreenSpaceAmbientOcclusion(inputData.normalizedScreenSpaceUV);
+    screenVisibility = aoFactor.indirectAmbientOcclusion;
     aoFactor.indirectAmbientOcclusion = min(aoFactor.indirectAmbientOcclusion, surfaceData.occlusion);
     return aoFactor;
+}
+
+AmbientOcclusionFactor TsukuyomiCreateAmbientOcclusionFactor(InputData inputData, SurfaceData surfaceData)
+{
+    half screenVisibility;
+    return TsukuyomiCreateAmbientOcclusionFactor(inputData, surfaceData, screenVisibility);
 }
 
 #endif

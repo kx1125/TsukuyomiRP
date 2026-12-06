@@ -12,6 +12,9 @@ namespace Tsukuyomi.Rendering
         public BoolParameter downSample = new(true);
         public ClampedFloatParameter intensity = new(1.0f, 0.0f, 4.0f);
         public ClampedFloatParameter directLightingStrength = new(0.25f, 0.0f, 1.0f);
+        [InspectorName("AO Gradient"), Tooltip("Override the Pass gradient, from fully occluded (left) to open (right).")]
+        public GradientRampParameter aoGradient = new(null);
+        public ClampedFloatParameter gradientIntensity = new(1f, 0f, 1f);
         public ClampedFloatParameter radius = new(2.0f, 0.25f, 5.0f);
         public ClampedFloatParameter thickness = new(0.5f, 0.001f, 1.0f);
         public ClampedFloatParameter spatialBilateralAggressiveness = new(0.15f, 0.0f, 1.0f);
@@ -27,6 +30,8 @@ namespace Tsukuyomi.Rendering
         public readonly bool DownSample;
         public readonly float Intensity;
         public readonly float DirectLightingStrength;
+        public readonly Texture2D GradientTexture;
+        public readonly float GradientIntensity;
         public readonly float Radius;
         public readonly float Thickness;
         public readonly float SpatialBilateralAggressiveness;
@@ -45,6 +50,9 @@ namespace Tsukuyomi.Rendering
             DownSample = Resolve(volume?.downSample, profile.GtaoDownSample);
             Intensity = Resolve(volume?.intensity, profile.GtaoIntensity);
             DirectLightingStrength = Resolve(volume?.directLightingStrength, profile.GtaoDirectLightingStrength);
+            GradientRamp gradient = volume != null && volume.aoGradient.overrideState ? volume.aoGradient.value : null;
+            GradientTexture = gradient != null && gradient.Texture != null ? gradient.Texture : profile.AoGradient?.Texture;
+            GradientIntensity = GradientTexture != null ? Mathf.Clamp01(Resolve(volume?.gradientIntensity, profile.GradientIntensity)) : 0f;
             Radius = Resolve(volume?.radius, profile.GtaoRadius);
             Thickness = Resolve(volume?.thickness, profile.GtaoThickness);
             SpatialBilateralAggressiveness = Resolve(volume?.spatialBilateralAggressiveness, profile.GtaoSpatialBilateralAggressiveness);

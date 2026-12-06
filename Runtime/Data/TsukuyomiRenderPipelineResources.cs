@@ -17,6 +17,9 @@ namespace Tsukuyomi.Rendering
         private Material screenSpacePcssShadowsMaterial;
 
         [SerializeField]
+        private Texture2D pcssShadowRamp;
+
+        [SerializeField]
         private Shader screenSpaceShadowsShader;
 
         [SerializeField]
@@ -115,6 +118,7 @@ namespace Tsukuyomi.Rendering
 
         public Shader ScreenSpacePcssShadowsShader => screenSpacePcssShadowsShader;
         public Material ScreenSpacePcssShadowsMaterial => screenSpacePcssShadowsMaterial;
+        public Texture2D PcssShadowRamp => pcssShadowRamp;
         public Shader ScreenSpaceShadowsShader => screenSpaceShadowsShader;
         public Material ScreenSpaceShadowsMaterial => screenSpaceShadowsMaterial;
         public ComputeShader ContactShadowsComputeShader => contactShadowsComputeShader;

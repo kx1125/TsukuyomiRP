@@ -25,6 +25,7 @@ namespace Tsukuyomi.Rendering.Editor
                 "PCSS Shadow",
                 "screenSpacePcssShadowsShader",
                 "screenSpacePcssShadowsMaterial",
+                "pcssShadowRamp",
                 "screenSpaceShadowsShader",
                 "screenSpaceShadowsMaterial");
 

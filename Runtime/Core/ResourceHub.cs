@@ -1,5 +1,6 @@
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using System;
 using System.Collections.Generic;
 
@@ -11,6 +12,45 @@ namespace Tsukuyomi.Rendering
         private readonly Dictionary<string, GraphicsBuffer> _persistentBuffers = new();
         private readonly Dictionary<Camera, ResourceHub> _cameras = new();
         private readonly List<Camera> _destroyedCameras = new();
+        private UniversalCameraData _cameraData;
+        private ulong _invocation;
+        private List<RTHandle> _retiredTextures;
+        private List<GraphicsBuffer> _retiredBuffers;
+
+        internal void BeginCamera(UniversalCameraData data)
+        {
+            _cameraData = data;
+            ++_invocation;
+        }
+
+        // A previous pass may already have imported the replaced resource into the executing graph.
+        private void Retire(RTHandle handle)
+        {
+            if (_cameraData == null) handle.Release();
+            else (_retiredTextures ??= new()).Add(handle);
+        }
+
+        private void Retire(GraphicsBuffer buffer)
+        {
+            if (_cameraData == null) buffer.Dispose();
+            else (_retiredBuffers ??= new()).Add(buffer);
+        }
+
+        internal void EndContext()
+        {
+            _cameraData = null;
+            if (_retiredTextures != null)
+            {
+                foreach (var handle in _retiredTextures) handle.Release();
+                _retiredTextures.Clear();
+            }
+            if (_retiredBuffers != null)
+            {
+                foreach (var buffer in _retiredBuffers) buffer.Dispose();
+                _retiredBuffers.Clear();
+            }
+            foreach (var child in _cameras.Values) child.EndContext();
+        }
 
         /// <summary>Bridge contexts receive this camera-specific hub.</summary>
         public ResourceHub ForCamera(Camera camera)
@@ -49,7 +89,7 @@ namespace Tsukuyomi.Rendering
             return GetOrCreateHistoryTexture(key, desc, out _);
         }
 
-        /// <param name="reallocated">True when the caller must initialize/reset its history.</param>
+        /// <param name="reallocated">True on first access after allocation or invalidation. Initialize before reading.</param>
         public RTHandle GetOrCreateHistoryTexture(string key, in RenderTextureDescriptor desc, out bool reallocated)
         {
             ValidateKey(key);
@@ -57,7 +97,9 @@ namespace Tsukuyomi.Rendering
                 && entry.Descriptor.Equals(desc)
                 && entry.Handle.rt != null && entry.Handle.rt.IsCreated())
             {
-                reallocated = false;
+                reallocated = _cameraData != null && entry.Invocation != _invocation
+                    && !entry.Continuity.Advance(_cameraData);
+                entry.Invocation = _invocation;
                 return entry.Handle;
             }
 
@@ -69,8 +111,10 @@ namespace Tsukuyomi.Rendering
                 throw new InvalidOperationException($"Could not create Tsukuyomi history texture '{key}'.");
             }
             RTHandle handle = RTHandles.Alloc(texture, transferOwnership: true);
-            entry?.Handle.Release();
-            _historyTextures[key] = new HistoryEntry(handle, desc);
+            if (entry != null) Retire(entry.Handle);
+            var replacement = new HistoryEntry(handle, desc) { Invocation = _invocation };
+            if (_cameraData != null) replacement.Continuity.Advance(_cameraData);
+            _historyTextures[key] = replacement;
             reallocated = true;
             return handle;
         }
@@ -83,7 +127,7 @@ namespace Tsukuyomi.Rendering
                 return buffer;
 
             var replacement = new GraphicsBuffer(GraphicsBuffer.Target.Structured, count, stride);
-            buffer?.Dispose();
+            if (buffer != null) Retire(buffer);
             _persistentBuffers[key] = replacement;
             return replacement;
         }
@@ -92,12 +136,13 @@ namespace Tsukuyomi.Rendering
         public void ResetHistory()
         {
             foreach (HistoryEntry entry in _historyTextures.Values)
-                entry.Handle.Release();
+                Retire(entry.Handle);
             _historyTextures.Clear();
         }
 
         public void Dispose()
         {
+            EndContext();
             ResetHistory();
 
             foreach (var buffer in _persistentBuffers.Values)
@@ -120,6 +165,8 @@ namespace Tsukuyomi.Rendering
         {
             public readonly RTHandle Handle;
             public readonly RenderTextureDescriptor Descriptor;
+            internal HistoryContinuity Continuity;
+            internal ulong Invocation;
 
             public HistoryEntry(RTHandle handle, RenderTextureDescriptor descriptor)
             {

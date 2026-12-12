@@ -5,6 +5,16 @@ namespace UnityEngine.Rendering.Universal
     // Compiled by the existing URP asmref. Keep 17.7 internal access on this side of the boundary.
     internal static class TsukuyomiCameraBridge
     {
+        // Use the per-camera resolution of Auto and actual temporal eligibility, never the asset's first choice.
+        internal static int TemporalPath(UniversalCameraData camera)
+            => System.HashCode.Combine((int)camera.imageScalingMode,
+                camera.imageScalingMode == ImageScalingMode.Upscaling ? camera.resolvedUpscalerHash : 0,
+                camera.IsTemporalAAEnabled(), camera.IsSTPEnabled());
+
+        internal static bool HistoryReset(UniversalCameraData data)
+            => data.resetHistory || (data.camera.TryGetComponent<UniversalAdditionalCameraData>(out var extra)
+                && extra.resetHistory);
+
         private sealed class RestoreData
         {
             internal UniversalCameraData Camera;

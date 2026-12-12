@@ -24,7 +24,7 @@ namespace Tsukuyomi.Rendering
         private Hash128 _gi0DescriptorKey;
         private Hash128 _gi1DescriptorKey;
         private bool _allocated;
-        private int _lastFrame = -1;
+        private HistoryContinuity _continuity;
         private int _settingsSignature;
         private Matrix4x4 _currentViewProjection = Matrix4x4.identity;
         private Vector2 _currentJitterUv;
@@ -49,10 +49,9 @@ namespace Tsukuyomi.Rendering
             int settingsSignature,
             Matrix4x4 currentViewProjection,
             Vector2 currentJitterUv,
-            int frameIndex)
+            UnityEngine.Rendering.Universal.UniversalCameraData cameraData)
         {
-            bool consecutive = _allocated
-                && _lastFrame == frameIndex - 1
+            bool consecutive = _continuity.Advance(cameraData) && _allocated
                 && _settingsSignature == settingsSignature;
 
             RenderTextureDescriptor normalDescriptor = CreateDescriptor(
@@ -75,11 +74,10 @@ namespace Tsukuyomi.Rendering
                 | EnsureAllocated(_gi0Id, ref _gi0DescriptorKey, ref gi0Descriptor, FilterMode.Bilinear, "Tsukuyomi SSGI History 0")
                 | EnsureAllocated(_gi1Id, ref _gi1DescriptorKey, ref gi1Descriptor, FilterMode.Bilinear, "Tsukuyomi SSGI History 1");
 
-            PreviousViewProjection = _allocated ? _currentViewProjection : currentViewProjection;
-            PreviousJitterUv = _allocated ? _currentJitterUv : currentJitterUv;
+            PreviousViewProjection = consecutive && !reallocated ? _currentViewProjection : currentViewProjection;
+            PreviousJitterUv = consecutive && !reallocated ? _currentJitterUv : currentJitterUv;
             _currentViewProjection = currentViewProjection;
             _currentJitterUv = currentJitterUv;
-            _lastFrame = frameIndex;
             _settingsSignature = settingsSignature;
             _allocated = true;
             return consecutive && !reallocated;
@@ -101,7 +99,7 @@ namespace Tsukuyomi.Rendering
             _gi0DescriptorKey = default;
             _gi1DescriptorKey = default;
             _allocated = false;
-            _lastFrame = -1;
+            _continuity = default;
             _settingsSignature = 0;
             _currentViewProjection = Matrix4x4.identity;
             _currentJitterUv = Vector2.zero;

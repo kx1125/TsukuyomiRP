@@ -114,9 +114,8 @@ namespace Tsukuyomi.Rendering
             // Phase-align the color input for NGX. FSR3 consumes coverage directly on the input grid.
             if (_backend == UpscalerBackend.DLSS) compositeJitter = jitter;
             int signature = System.HashCode.Combine(parameters, _backend, TsukuyomiUpscaling.Revision, camera.pixelWidth, camera.pixelHeight);
-            bool valid = history.Begin(this, camera, desc, signature, projection, view, jitter, needNormals,
+            bool valid = history.Begin(this, cameraData, desc, signature, projection, view, jitter, needNormals,
                 out var prevView, out var delta, out bool resetScan);
-            if (camera.TryGetComponent<UniversalAdditionalCameraData>(out var additional) && additional.resetHistory) valid = false;
             using var node = graph.AddCompute<Data>("Tsukuyomi Scene Outline Temporal Coverage");
             var data = node.Data;
             data.Shader = _shader;

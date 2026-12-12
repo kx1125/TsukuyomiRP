@@ -10,11 +10,10 @@ namespace Tsukuyomi.Rendering
         private Hash128 _coverageKey, _depthKey;
         private SceneOutlineTemporal _owner;
         private bool _scanNormals;
-        private int _frame = -1, _signature;
+        private HistoryContinuity _continuity;
+        private int _signature;
         private Matrix4x4 _projection, _view;
         private Vector2 _jitter;
-        private Vector3 _position;
-        private Quaternion _rotation;
 
         internal RTHandle Coverage => GetCurrentFrameRT(_coverageId);
         internal RTHandle PreviousCoverage => GetPreviousFrameRT(_coverageId);
@@ -28,7 +27,7 @@ namespace Tsukuyomi.Rendering
             _depthId = MakeId(1);
         }
 
-        internal bool Begin(SceneOutlineTemporal owner, Camera camera, in RenderTextureDescriptor target,
+        internal bool Begin(SceneOutlineTemporal owner, UnityEngine.Rendering.Universal.UniversalCameraData cameraData, in RenderTextureDescriptor target,
             int signature, Matrix4x4 projection, Matrix4x4 view, Vector2 jitter, bool scanNormals,
             out Matrix4x4 previousView, out Vector2 jitterDelta, out bool resetScan)
         {
@@ -36,23 +35,17 @@ namespace Tsukuyomi.Rendering
             var depth = TextureDescriptors.HistoryColor(target, target.width, target.height, GraphicsFormat.R32_SFloat);
             bool resized = EnsureAllocated(_coverageId, ref _coverageKey, ref coverage, FilterMode.Bilinear, "SceneOutlineCoverage")
                 | EnsureAllocated(_depthId, ref _depthKey, ref depth, FilterMode.Point, "SceneOutlineEyeDepth");
-            var transform = camera.transform;
-            bool valid = !resized && ReferenceEquals(_owner, owner) && _frame == Time.frameCount - 1
-                && _signature == signature && _projection == projection
-                && (transform.position - _position).sqrMagnitude <= 25f
-                && Quaternion.Angle(transform.rotation, _rotation) <= 45f;
+            bool valid = _continuity.Advance(cameraData) && !resized && ReferenceEquals(_owner, owner)
+                && _signature == signature && _projection == projection;
             previousView = valid ? _view : view;
             jitterDelta = valid ? _jitter - jitter : Vector2.zero;
             resetScan = !valid || _scanNormals != scanNormals;
             _scanNormals = scanNormals;
             _owner = owner;
-            _frame = Time.frameCount;
             _signature = signature;
             _projection = projection;
             _view = view;
             _jitter = jitter;
-            _position = transform.position;
-            _rotation = transform.rotation;
             return valid;
         }
 
@@ -67,7 +60,7 @@ namespace Tsukuyomi.Rendering
             ReleaseHistoryFrameRT(_depthId);
             _coverageKey = _depthKey = default;
             _owner = null;
-            _frame = -1;
+            _continuity = default;
         }
     }
 }

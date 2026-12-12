@@ -344,7 +344,7 @@ namespace Tsukuyomi.Rendering
                 _settings.HistorySignature,
                 viewProjection,
                 currentJitterUv,
-                Time.frameCount);
+                context.CameraData);
             historyValid &= previousRawColor != null && previousRawDepth != null;
             passData.PreviousInverseViewProjection = ssgiHistory.PreviousViewProjection.inverse;
             passData.JitterDeltaUv = ssgiHistory.PreviousJitterUv - currentJitterUv;

@@ -170,6 +170,8 @@ namespace Tsukuyomi.Rendering
         internal void EndContext()
         {
             DeactivatePendingCameras();
+            foreach (var owner in _owners) owner.Resources.EndContext();
+            foreach (var service in _serviceOrder) service.Resources.EndContext();
             PruneCameras();
         }
         private void DeactivatePendingCameras()
@@ -281,7 +283,6 @@ namespace Tsukuyomi.Rendering
         public void Enqueue(ScriptableRenderer renderer, ref RenderingData data)
         {
             if (!Valid || _disposed) return;
-            PruneCameras();
             var camera = data.cameraData.camera;
             if (camera) { _cameras.Add(camera); _pendingCameras.Add(camera); }
             var mode = data.frameData.Get<UniversalRenderingData>().renderingMode;
@@ -351,6 +352,7 @@ namespace Tsukuyomi.Rendering
             try
             {
                 var scoped = context.WithResources(owner.Resources);
+                if (context.Camera) scoped.Frame.Resources.BeginCamera(scoped.Frame.CameraData);
                 owner.Runtime.Prepare(scoped, ref data);
                 // The root pass already received the callback through IRenderPassRuntime.Prepare.
                 foreach (var pass in owner.RecordingPasses)

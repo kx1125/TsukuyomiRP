@@ -31,7 +31,7 @@ namespace Tsukuyomi.Rendering
         public override void Dispose()
         {
             var backend = _backend; _backend = null;
-            if (backend != null) TsukuyomiUpscaling.RetireResources(backend.Dispose);
+            if (backend != null) NeuralRenderingRuntime.RetireResources(backend.Dispose);
         }
         private sealed class Dispatch : ScriptableRenderPass
         {

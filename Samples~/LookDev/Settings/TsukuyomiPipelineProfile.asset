@@ -30,7 +30,6 @@ MonoBehaviour:
   - rid: 1012
   - rid: 1013
   - rid: 1014
-  - rid: 1015
   GraphLayoutData: 
   references:
     version: 2
@@ -300,10 +299,3 @@ MonoBehaviour:
         _nodeId: ce95e7f737794b629170484e2e530b3c
         Enabled: 1
         _injectionPoint: 4
-    - rid: 1015
-      type: {class: NeuralRenderingPass, ns: Tsukuyomi.Rendering, asm: Tsukuyomi.Rendering}
-      data:
-        _nodeId: e582a3803ed5418da1f272b80888d42b
-        Enabled: 1
-        _injectionPoint: 5
-        FinalCameraInStackOnly: 1

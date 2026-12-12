@@ -25,7 +25,11 @@ namespace UnityRhi
             }
         }
 
-        public static int NativeApiVersion => NativeMethods.UnityRhiGetApiVersion();
+        public static bool PluginRequested { get; private set; }
+        public static int NativeApiVersion
+        {
+            get { PluginRequested = true; return NativeMethods.UnityRhiGetApiVersion(); }
+        }
 
         /// <summary>Raw NVSDK_NGX_Result returned by direct D3D12 initialization.</summary>
         public static int NgxInitResult => NativeMethods.UnityRhiGetNgxInitResult();

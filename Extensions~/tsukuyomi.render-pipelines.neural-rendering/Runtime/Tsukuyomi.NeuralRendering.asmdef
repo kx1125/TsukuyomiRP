@@ -1,0 +1,14 @@
+{
+  "name": "Tsukuyomi.NeuralRendering",
+  "references": [
+    "Tsukuyomi.Rendering",
+    "UnityRhi.Runtime",
+    "Unity.RenderPipelines.Universal.Runtime",
+    "Unity.RenderPipelines.Core.Runtime"
+  ],
+  "includePlatforms": [
+    "Editor",
+    "WindowsStandalone64"
+  ],
+  "autoReferenced": false
+}

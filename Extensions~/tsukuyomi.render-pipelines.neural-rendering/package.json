@@ -1,0 +1,19 @@
+{
+  "name": "tsukuyomi.render-pipelines.neural-rendering",
+  "version": "0.1.0-preview.1",
+  "displayName": "Tsukuyomi RP Neural Rendering",
+  "unity": "6000.7",
+  "description": "Optional Windows D3D12 display-resolution Neural Rendering node for Tsukuyomi RP.",
+  "samples": [
+    {
+      "displayName": "Neural Rendering",
+      "description": "Standalone Profile. Enable the Neural Rendering volume separately.",
+      "path": "Samples~/Neural Rendering"
+    }
+  ],
+  "dependencies": {
+    "tsukuyomi.render-pipelines.universal": "0.4.1",
+    "com.unity.modules.nvidia": "1.0.0",
+    "com.unity.render-pipelines.universal": "17.7.0"
+  }
+}

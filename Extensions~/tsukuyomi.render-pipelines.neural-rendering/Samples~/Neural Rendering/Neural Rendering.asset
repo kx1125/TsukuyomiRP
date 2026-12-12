@@ -1,0 +1,28 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: af9c99167c04c5d42a83befff9521b0e, type: 3}
+  m_Name: Neural Rendering
+  m_EditorClassIdentifier: Tsukuyomi.Rendering::Tsukuyomi.Rendering.TsukuyomiPipelineProfile
+  _schemaVersion: 1
+  _revision: 2
+  Passes:
+  - rid: 1015
+  references:
+    version: 2
+    RefIds:
+    - rid: 1015
+      type: {class: NeuralRenderingPass, ns: Tsukuyomi.Rendering, asm: Tsukuyomi.NeuralRendering}
+      data:
+        _nodeId: e582a3803ed5418da1f272b80888d42b
+        Enabled: 1
+        _injectionPoint: 5
+        FinalCameraInStackOnly: 1

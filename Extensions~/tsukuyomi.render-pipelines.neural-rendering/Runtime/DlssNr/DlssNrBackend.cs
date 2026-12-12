@@ -20,7 +20,6 @@ namespace UnityRhi.Dlss.Urp
         private UnityEngine.Shader prepareInputsShader;
         private static readonly HashSet<DlssNrBackend> Backends = new();
         private bool _disposed;
-        private int _revision = -1;
         private int _dispatchStartFrame = -1;
         private Material _prepareMaterial;
         private Material _debugMaterial;
@@ -38,10 +37,7 @@ namespace UnityRhi.Dlss.Urp
         internal void Initialize()
         {
             Backends.Add(this);
-            if (TsukuyomiRenderPipelineResourcesProvider.TryGet(out var resources))
-                prepareInputsShader = resources.DlssNrPrepareInputsShader;
-            if (prepareInputsShader == null)
-                prepareInputsShader = UnityEngine.Shader.Find("Hidden/UnityRHI/DLSS-NR/PrepareInputs");
+            prepareInputsShader = Resources.Load<UnityEngine.Shader>("TsukuyomiNrInputs");
             if (_prepareMaterial != null)
                 CoreUtils.Destroy(_prepareMaterial);
             if (_debugMaterial != null)
@@ -70,25 +66,24 @@ namespace UnityRhi.Dlss.Urp
             var camera = renderingData.cameraData.camera;
             if (!camera || camera.cameraType != CameraType.Game) return false;
             string reason;
-            bool allowed = TsukuyomiUpscaling.CanRunNeuralRendering(camera, renderingData.cameraData.isHDROutputActive, out reason);
+            bool allowed = NeuralRenderingRuntime.CanRunNeuralRendering(camera, renderingData.cameraData.isHDROutputActive, out reason);
             var volume = VolumeManager.instance.stack?.GetComponent<DlssNrVolume>();
             if (allowed && (volume == null || !volume.IsActive())) { allowed = false; reason = "Enable the DLSS Neural Rendering Volume override."; }
             if (allowed && (_prepareMaterial == null || _debugMaterial == null || _copyMaterial == null)) { allowed = false; reason = "Neural Rendering shader resources are missing."; }
             if (allowed && _dispatchStartFrame >= 0 && Time.frameCount > _dispatchStartFrame + 3 &&
-                (TsukuyomiUpscaling.FailedNgxResult(RhiCore.DlssNrLastCreateResult) || TsukuyomiUpscaling.FailedNgxResult(RhiCore.DlssNrLastEvaluateResult)))
+                (NeuralRenderingRuntime.FailedNgxResult(RhiCore.DlssNrLastCreateResult) || NeuralRenderingRuntime.FailedNgxResult(RhiCore.DlssNrLastEvaluateResult)))
             {
                 allowed = false;
                 reason = $"NGX NR failed: create=0x{RhiCore.DlssNrLastCreateResult:X8}, evaluate=0x{RhiCore.DlssNrLastEvaluateResult:X8}.";
-                TsukuyomiUpscaling.ReportNrFailure(reason);
+                NeuralRenderingRuntime.ReportNrFailure(reason);
             }
             if (!allowed)
             {
                 ReleaseCamera(camera);
-                TsukuyomiUpscaling.SetNrStatus(false, reason);
+                NeuralRenderingRuntime.SetNrStatus(false, reason);
                 return false;
             }
-            if (_revision != TsukuyomiUpscaling.Revision) { ResetHistory(); _revision = TsukuyomiUpscaling.Revision; }
-            TsukuyomiUpscaling.SetNrStatus(false, "Waiting for Neural Rendering dispatch.");
+            NeuralRenderingRuntime.SetNrStatus(false, "Waiting for Neural Rendering dispatch.");
             _pass.renderPassEvent = RenderPassEvent.AfterRenderingPostProcessing;
             _pass.ConfigureInput(ScriptableRenderPassInput.Depth | ScriptableRenderPassInput.Motion);
             _pass.requiresIntermediateTexture = true;
@@ -109,7 +104,7 @@ namespace UnityRhi.Dlss.Urp
                 if (ReferenceEquals(pair.Value, camera)) _deadKeys.Add(pair.Key);
             foreach (var key in _deadKeys)
             {
-                if (_contexts.TryGetValue(key, out var context)) TsukuyomiUpscaling.RetireResources(context.Dispose);
+                if (_contexts.TryGetValue(key, out var context)) NeuralRenderingRuntime.RetireResources(context.Dispose);
                 _contexts.Remove(key); _contextCameras.Remove(key);
             }
             _deadKeys.Clear();
@@ -118,7 +113,7 @@ namespace UnityRhi.Dlss.Urp
 
         internal void ReleaseContexts()
         {
-            foreach (var context in _contexts.Values) TsukuyomiUpscaling.RetireResources(context.Dispose);
+            foreach (var context in _contexts.Values) NeuralRenderingRuntime.RetireResources(context.Dispose);
             _contexts.Clear(); _contextCameras.Clear(); _deadKeys.Clear(); _dispatchStartFrame = -1;
         }
 
@@ -128,10 +123,10 @@ namespace UnityRhi.Dlss.Urp
             _disposed = true;
             Backends.Remove(this);
             if (Backends.Count == 0)
-                TsukuyomiUpscaling.SetNrStatus(false, "No enabled Neural Rendering Profile node.");
+                NeuralRenderingRuntime.SetNrStatus(false, "No enabled Neural Rendering Profile node.");
             RhiDomainReload.UnregisterOwner(this);
             foreach (DlssNrCameraContext context in _contexts.Values)
-                TsukuyomiUpscaling.RetireResources(context.Dispose);
+                NeuralRenderingRuntime.RetireResources(context.Dispose);
             _contexts.Clear();
             _contextCameras.Clear();
             _deadKeys.Clear();
@@ -171,7 +166,7 @@ namespace UnityRhi.Dlss.Urp
             {
                 if (context.Width == width && context.Height == height)
                     return context;
-                TsukuyomiUpscaling.RetireResources(context.Dispose);
+                NeuralRenderingRuntime.RetireResources(context.Dispose);
                 _contexts.Remove(key);
                 _contextCameras.Remove(key);
             }
@@ -192,7 +187,7 @@ namespace UnityRhi.Dlss.Urp
             foreach (var key in _deadKeys)
             {
                 if (_contexts.TryGetValue(key, out DlssNrCameraContext context))
-                    TsukuyomiUpscaling.RetireResources(context.Dispose);
+                    NeuralRenderingRuntime.RetireResources(context.Dispose);
                 _contexts.Remove(key);
                 _contextCameras.Remove(key);
             }
@@ -295,8 +290,16 @@ namespace UnityRhi.Dlss.Urp
                     renderGraph.GetTextureDesc(sourceColor);
                 int width = sourceDesc.width;
                 int height = sourceDesc.height;
-                if (width <= 0 || height <= 0)
+                var temporal = TsukuyomiTemporalData.Read(frameData);
+                if (!temporal.Recorded || temporal.ResolvedId != "nvidia.dlss4" ||
+                    width <= 0 || height <= 0 || width != temporal.Output.x || height != temporal.Output.y ||
+                    sourceDesc.msaaSamples != MSAASamples.None)
+                {
+                    NeuralRenderingRuntime.SetNrStatus(false, "Missing recorded native DLSS or single-sample display-size color");
                     return;
+                }
+                if (temporal.ResetHistory && _feature._contexts.TryGetValue(MakeContextKey(camera, 0), out var existing))
+                    existing.ResetHistory();
 
                 UnityEngine.Rendering.RenderGraphModule.TextureDesc depthDesc =
                     renderGraph.GetTextureDesc(sourceDepth);
@@ -357,7 +360,7 @@ namespace UnityRhi.Dlss.Urp
                 {
                     resources.cameraColor = lastOutput;
                     if (_feature._dispatchStartFrame < 0) _feature._dispatchStartFrame = Time.frameCount;
-                    TsukuyomiUpscaling.SetNrStatus(true, null);
+                    NeuralRenderingRuntime.SetNrStatus(false, "NR commands recorded, awaiting submission");
                 }
             }
 
@@ -402,7 +405,7 @@ namespace UnityRhi.Dlss.Urp
                 }
                 catch (Exception exception)
                 {
-                    TsukuyomiUpscaling.ReportNrFailure(exception.Message);
+                    NeuralRenderingRuntime.ReportNrFailure(exception.Message);
                     if (!_feature._warnedFailure)
                     {
                         _feature._warnedFailure = true;
@@ -520,10 +523,11 @@ namespace UnityRhi.Dlss.Urp
                             CommandBuffer commandBuffer =
                                 CommandBufferHelpers.GetNativeCommandBuffer(unsafeContext.cmd);
                             data.Context.Record(commandBuffer, data.Parameters);
+                            NeuralRenderingRuntime.SetNrStatus(true, "Submitted, NGX result pending");
                         }
                         catch (Exception exception)
                         {
-                            TsukuyomiUpscaling.ReportNrFailure(exception.Message);
+                            NeuralRenderingRuntime.ReportNrFailure(exception.Message);
                             if (!data.Feature._warnedFailure)
                             {
                                 data.Feature._warnedFailure = true;

@@ -27,17 +27,7 @@ namespace UnityRhi.EditorTools
                 System.Environment.SetEnvironmentVariable("UNITYRHI_AGILITY_SDK", "0", System.EnvironmentVariableTarget.Process);
 #endif
 
-            // Unity loads native plugins lazily, on the first P/Invoke. Touch the
-            // DLL here so UnityPluginLoad (and the [UnityRHI] init logs) run as
-            // soon as scripts are loaded rather than at first use.
-            try
-            {
-                Debug.Log($"UnityRHI: native plugin loaded, apiVersion={RhiCore.NativeApiVersion}, d3d12Active={RhiCore.IsD3D12Active}");
-            }
-            catch (System.DllNotFoundException)
-            {
-                Debug.LogError("UnityRHI: UnityRHI.dll not found in Packages/tsukuyomi.render-pipelines.universal/Plugins/x86_64. Run build_dll.bat.");
-            }
+            // Let Unity initialize its own NVIDIA module first. The NR Volume triggers the first P/Invoke.
         }
     }
 
@@ -59,7 +49,7 @@ namespace UnityRhi.EditorTools
 
         private static void OnBeforeAssemblyReload()
         {
-            if (!RhiCore.IsD3D12Active)
+            if (!RhiCore.PluginRequested || !RhiCore.IsD3D12Active)
                 return;
 
             // Unity runs this callback before some ScriptableObject owners

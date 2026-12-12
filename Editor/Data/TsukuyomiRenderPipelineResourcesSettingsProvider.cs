@@ -32,7 +32,7 @@ namespace Tsukuyomi.Rendering.Editor
         public override void OnGUI(string searchContext)
         {
             EditorGUILayout.Space();
-            TsukuyomiUpscalingEditor.DrawSettings();
+            EditorGUILayout.HelpBox("Configure Upscaler Priority and Options on the active URP asset.", MessageType.Info);
 
             EditorGUILayout.Space(6.0f);
             EditorGUILayout.LabelField("Default Render Resources", EditorStyles.boldLabel);

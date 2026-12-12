@@ -1,7 +1,7 @@
 {
     "name": "Tsukuyomi.Rendering",
     "rootNamespace": "",
-    "references": ["UnityRhi.Runtime",
+    "references": [
         "Unity.Profiling.Core",
         "Unity.RenderPipelines.Core.Runtime",
         "Unity.RenderPipelines.Universal.Runtime"

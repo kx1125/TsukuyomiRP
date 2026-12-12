@@ -1,0 +1,17 @@
+#pragma kernel Combine
+Texture2D<float4> _OpaqueOnly, _AfterTransparency;
+Texture2D<float> _ManualReactive, _ManualComposition;
+RWTexture2D<float> _CombinedReactive, _CombinedComposition;
+float4 _MaskSize, _MaskSettings;
+
+[numthreads(8,8,1)]
+void Combine(uint2 xy : SV_DispatchThreadID)
+{
+    if (any(xy >= (uint2)_MaskSize.xy)) return;
+    float3 delta = abs(_AfterTransparency[xy].rgb - _OpaqueOnly[xy].rgb);
+    float diff = max(delta.x, max(delta.y, delta.z));
+    float autoReactive = min(_MaskSettings.z, diff * _MaskSettings.y);
+    float autoComposition = saturate((diff - _MaskSettings.x) * _MaskSettings.w);
+    _CombinedReactive[xy] = max(_ManualReactive[xy], autoReactive);
+    _CombinedComposition[xy] = max(_ManualComposition[xy], autoComposition);
+}

@@ -317,12 +317,10 @@ namespace Tsukuyomi.Rendering
             int spatialHeight = spatialHalfResolution ? Mathf.Max(1, (fullHeight + 1) / 2) : traceHeight;
 
             Matrix4x4 jitteredGpuProjection = GL.GetGPUProjectionMatrix(context.CameraData.GetProjectionMatrix(), true);
-            Matrix4x4 nonJitteredGpuProjection = GL.GetGPUProjectionMatrix(
-                context.CameraData.camera.projectionMatrix,
-                true);
+            var temporal = TsukuyomiTemporalData.Read(context.FrameData);
             Matrix4x4 viewProjection = jitteredGpuProjection * context.CameraData.GetViewMatrix();
             passData.InverseViewProjection = viewProjection.inverse;
-            Vector2 currentJitterUv = HistoryTextureHelper.CalculateJitterUv(jitteredGpuProjection, nonJitteredGpuProjection);
+            Vector2 currentJitterUv = temporal.JitterUv;
             UniversalCameraHistory historyManager = context.CameraData.historyManager;
             RawColorHistory rawColorHistory = historyManager.GetHistoryForRead<RawColorHistory>();
             RawDepthHistory rawDepthHistory = historyManager.GetHistoryForRead<RawDepthHistory>();
@@ -345,7 +343,7 @@ namespace Tsukuyomi.Rendering
                 viewProjection,
                 currentJitterUv,
                 context.CameraData);
-            historyValid &= previousRawColor != null && previousRawDepth != null;
+            historyValid &= previousRawColor != null && previousRawDepth != null && temporal.CanAccumulate;
             passData.PreviousInverseViewProjection = ssgiHistory.PreviousViewProjection.inverse;
             passData.JitterDeltaUv = ssgiHistory.PreviousJitterUv - currentJitterUv;
 

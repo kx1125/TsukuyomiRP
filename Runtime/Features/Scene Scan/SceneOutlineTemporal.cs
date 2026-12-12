@@ -26,6 +26,12 @@ namespace Tsukuyomi.Rendering
             if (shader && camera.historyManager != null && TsukuyomiUpscaling.CurrentCamera == camera.camera
                 && upscaler != null && upscaler.isTemporal
                 && (upscaler.ActualBackend == UpscalerBackend.DLSS || upscaler.ActualBackend == UpscalerBackend.FSR3)
+#else
+            // The legacy path above remains intact for side-by-side validation. The native path
+            // consumes the camera's resolved URP jitter without asking a backend to generate it.
+            string resolved = TsukuyomiUpscalingBridge.Resolve(camera);
+            if (shader && camera.historyManager != null && TsukuyomiUpscalingBridge.Temporal(camera)
+#endif
                 && SystemInfo.supportsComputeShaders)
             {
                 if (_shader != shader)
@@ -43,12 +49,16 @@ namespace Tsukuyomi.Rendering
                 }
                 if (_supported)
                 {
+#if ENABLE_UPSCALER_FRAMEWORK
                     _backend = upscaler.ActualBackend;
+#else
+                    _backend = resolved == "nvidia.dlss4" ? UpscalerBackend.DLSS :
+                        resolved == "amd.fsr3" || resolved == "tsukuyomi.fsr3.enhanced" ? UpscalerBackend.FSR3 : UpscalerBackend.Off;
+#endif
                     camera.historyManager.RequestAccess<SceneOutlineHistory>();
                     Active = true;
                 }
             }
-#endif
             if (!Active) Release(camera.camera);
         }
 
@@ -101,6 +111,10 @@ namespace Tsukuyomi.Rendering
             var cameraData = graph.CameraData;
             var camera = cameraData.camera;
             if (!Active || !motion.IsValid()) return TextureHandle.nullHandle;
+#if !ENABLE_UPSCALER_FRAMEWORK
+            var temporal = TsukuyomiTemporalData.Read(graph.FrameData);
+            if (!temporal.TemporalAA || !temporal.Motion.IsValid()) return TextureHandle.nullHandle;
+#endif
             var history = cameraData.historyManager.GetHistoryForWrite<SceneOutlineHistory>();
             if (history == null) return TextureHandle.nullHandle;
             _histories[camera] = history;
@@ -110,7 +124,11 @@ namespace Tsukuyomi.Rendering
             var view = cameraData.GetViewMatrix();
             var projection = GL.GetGPUProjectionMatrix(camera.projectionMatrix, true);
             var jittered = GL.GetGPUProjectionMatrix(cameraData.GetProjectionMatrix(), true);
+#if ENABLE_UPSCALER_FRAMEWORK
             var jitter = HistoryTextureHelper.CalculateJitterUv(jittered, projection);
+#else
+            var jitter = temporal.JitterUv;
+#endif
             // Phase-align the color input for NGX. FSR3 consumes coverage directly on the input grid.
             if (_backend == UpscalerBackend.DLSS) compositeJitter = jitter;
             int signature = System.HashCode.Combine(parameters, _backend, TsukuyomiUpscaling.Revision, camera.pixelWidth, camera.pixelHeight);

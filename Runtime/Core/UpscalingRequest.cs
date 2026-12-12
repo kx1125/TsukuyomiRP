@@ -23,6 +23,8 @@ namespace Tsukuyomi.Rendering
             Scale = mode == UpscalingMode.Native ? 1 : mode == UpscalingMode.CustomScaling ? scale : 2f / 3f;
         }
 
+        // URP truncates width * scale. Round 5/6 upward by one float step at exact pixel boundaries.
+        public const float UltraQualityScale = 0.8333334f;
         public static UpscalingRequest Native => new("", mode: UpscalingMode.Native);
         internal bool Same(in UpscalingRequest other) =>
             Id == other.Id && Mode == other.Mode && Scale == other.Scale && Quality == other.Quality;

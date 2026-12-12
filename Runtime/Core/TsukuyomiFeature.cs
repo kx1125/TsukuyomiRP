@@ -9,6 +9,7 @@ namespace Tsukuyomi.Rendering
     public sealed class TsukuyomiFeature : ScriptableRendererFeature
     {
         public TsukuyomiPipelineProfile Profile;
+        [System.NonSerialized] private TsukuyomiTemporalData.Observer _observer;
         [System.NonSerialized] private TsukuyomiPipelineProfile _source;
         [System.NonSerialized] private PassSession _session;
         [System.NonSerialized] private int _revision = -1;
@@ -44,7 +45,10 @@ namespace Tsukuyomi.Rendering
                     foreach (var error in _session.Errors) Debug.LogError("Tsukuyomi Profile: " + error, Profile);
                 }
             }
+            TsukuyomiTemporalData.Begin(renderingData.frameData);
             _session?.Enqueue(renderer, ref renderingData);
+            if (TsukuyomiUpscalingBridge.Scaling(UniversalRenderPipeline.asset))
+                renderer.EnqueuePass(_observer ??= new TsukuyomiTemporalData.Observer());
         }
         private bool ConfigurationChanged(int switches)
             => !ReferenceEquals(_source, Profile) || (Profile && _session == null) || (!Profile && _session != null)

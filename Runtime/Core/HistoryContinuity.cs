@@ -25,7 +25,7 @@ namespace Tsukuyomi.Rendering
             int frame = Time.frameCount;
             bool valid = ReferenceEquals(_camera, camera) && _frame == frame - 1
                 && _width == target.width && _height == target.height && _scale == data.renderScale
-                && _path == path && _revision == TsukuyomiUpscaling.Revision
+                && _path == path && _revision == UpscalingController.Revision(camera)
                 && _projection == projection && (position - _position).sqrMagnitude <= 25f
                 && Quaternion.Angle(rotation, _rotation) <= 45f
                 && !TsukuyomiCameraBridge.HistoryReset(data);
@@ -35,7 +35,7 @@ namespace Tsukuyomi.Rendering
             _height = target.height;
             _scale = data.renderScale;
             _path = path;
-            _revision = TsukuyomiUpscaling.Revision;
+            _revision = UpscalingController.Revision(camera);
             _projection = projection;
             _position = position;
             _rotation = rotation;

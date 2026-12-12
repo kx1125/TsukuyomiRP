@@ -49,6 +49,7 @@ namespace Tsukuyomi.Rendering
 
         public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer frameData)
         {
+            using var sample = PassProfiling.Record.Measure();
             var cameraData = frameData.Get<UniversalCameraData>();
             ResourceHub cameraResources = cameraData.camera ? _resourceHub?.ForCamera(cameraData.camera) : _resourceHub;
             var frameContext = new FrameContext(frameData, cameraResources);
@@ -134,11 +135,7 @@ namespace Tsukuyomi.Rendering
             foreach (TextureSlot slot in _textureSlots)
             {
                 if (slot.Access != ResourceAccess.Read || slot.Optional) continue;
-                // CopyColor runs between AfterRenderingSkybox and BeforeRenderingTransparents.
-                bool available = slot.Builtin != BuiltinTexture.OpaqueTexture ||
-                    renderPassEvent >= RenderPassEvent.BeforeRenderingTransparents;
-                available &= resources.ResolveRead(slot).IsValid();
-                if (available) continue;
+                if (resources.ResolveRead(slot).IsValid()) continue;
 #if UNITY_EDITOR || UNITY_ENABLE_CHECKS
                 if (_reportedMissing != slot.Name)
                 {
@@ -167,7 +164,10 @@ namespace Tsukuyomi.Rendering
             {
                 BuiltinTexture.CameraDepthTexture or BuiltinTexture.CameraDepthAttachment or BuiltinTexture.ActiveDepth => ScriptableRenderPassInput.Depth,
                 BuiltinTexture.CameraNormals => ScriptableRenderPassInput.Normal,
-                BuiltinTexture.MotionVectorColor or BuiltinTexture.MotionVectorDepth => ScriptableRenderPassInput.Motion,
+                // In 17.7 Motion alone schedules depth at the built-in motion event. Include Depth to
+                // move both producers to the earliest requesting event (including AfterRenderingPrePasses).
+                BuiltinTexture.MotionVectorColor or BuiltinTexture.MotionVectorDepth =>
+                    ScriptableRenderPassInput.Motion | ScriptableRenderPassInput.Depth,
                 BuiltinTexture.OpaqueTexture => ScriptableRenderPassInput.Color,
                 _ => ScriptableRenderPassInput.None
             };

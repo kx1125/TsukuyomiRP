@@ -52,6 +52,22 @@ namespace Tsukuyomi.Rendering
             MainShadowMap = resourceData.mainShadowsTexture;
         }
 
+        // URP allocates some handles before it records their producers. Hide them from optional
+        // consumers as well as required reads, without changing the original URP resource data.
+        internal void RestrictInputs(RenderPassEvent stage)
+        {
+            if (stage < RenderPassEvent.AfterRenderingPrePasses)
+            {
+                CameraDepthTexture = CameraNormals = TextureHandle.nullHandle;
+                MotionVectorColor = MotionVectorDepth = TextureHandle.nullHandle;
+            }
+            if (stage < RenderPassEvent.BeforeRenderingTransparents)
+                OpaqueTexture = TextureHandle.nullHandle;
+        }
+
+        internal bool IsBackBufferColor(TextureHandle handle)
+            => handle == ActiveColor && IsActiveTargetBackBuffer;
+
         public TextureHandle GetBuiltin(BuiltinTexture builtin)
         {
             return builtin switch

@@ -1,5 +1,7 @@
 # Tsukuyomi Profile Pass 开发指南
 
+适用于 `unity-6.7` 分支，Unity 6000.7、URP/Core 17.7。旧超分宏保持关闭。有关 FSR3 和 DLSS 的旧说明仅用于识别已有配置，原生超分迁移另行验收。
+
 ## 配置和使用
 
 `TsukuyomiFeature` 只负责配置同步、相机准备、运行时生命周期和计划入队。所有效果来自 `TsukuyomiPipelineProfile.Passes`；Profile 只保存节点配置和布局，没有效果专用字段或固定装配路径。
@@ -98,6 +100,8 @@ Profile 中的实例是配置模板；PassSession 克隆 Profile 后才创建计
 
 资源需求同样使用开放接口：Pass 在 `CollectResourceRequirements` 中调用 `requirements.Require(new MyRequest(...))`，辅助服务在 `ResolveResources` 中通过 `context.Requirements.GetRequests<MyRequest>()` 读取请求，并用 `SetStatus` 标记结果。`MyRequest` 是效果自己定义的结构体，合并兼容请求和支持条件由生产者处理；未解析请求会阻止对应消费者执行。框架不需要新增资源种类字段、分支或专用收集方法。
 
+每次相机调用先同步 Profile，按准备依赖执行 `PrepareRecording`，解析当次注入点，再收集资源请求。准备阶段已确定无需工作的效果应在 `CollectResourceRequirements` 内直接返回。不要用依赖解析结果的 `IsActive` 或 `active` 回调过滤请求，否则等待 Depth Pyramid 的消费者无法申请它。生产者和消费者执行 `ResolveResources` 后，再检查最终活动状态和必需依赖。通过检查的节点才会配置输入并入队，实际句柄在 `RecordRenderGraph` 核对。
+
 调度先满足阶段边界和依赖，再按图中顺序稳定排序。必需生产者不存在、循环依赖、静态阶段冲突、非法阶段、重复 ID 和单例冲突均阻止应用。动态资源/平台不足则跳过受影响分支。可选依赖不因生产者关闭而关闭消费者；存在且参与执行时仍满足顺序约束。
 
 动态阶段按每次相机调用解析；阶段变化时复用已编译依赖重新排序，同阶段使用 Profile 中的顺序，不能沿用上一相机的入队顺序。阶段不变时复用排序结果，不重建计划。
@@ -121,6 +125,20 @@ Profile 中的实例是配置模板；PassSession 克隆 Profile 后才创建计
 PostPass 使用 `context.Blit(material)` 或 `context.SetRenderFunc`，不要直接向 Builder 设置回调绕过输出有效性标记。提前返回时不能把尚未写入的目标当作后续颜色输入。
 
 RenderGraph 延后执行。回调引用的数据必须是该录制节点拥有的快照；使用 `GetOrCreateData<T>()` 取池化数据并覆盖所有参与回调的字段，使用 static 回调避免捕获运行时的可变字段。不得让不同节点共用会在录制过程中修改绑定的材质实例。
+
+### URP 17.7 的输入和状态恢复
+
+| 资源 | 声明与所有权 |
+| --- | --- |
+| 私有临时纹理 | 在当前节点用 `CreateTransientTexture`。跨节点使用普通图内句柄，生产和消费两端分别声明访问。 |
+| 命名 Texture 与 Buffer | 由 `TsukuyomiFrameResourceRegistry` 管理本次相机调用。纯读取不会分配。需要首次创建时显式写入或使用能初始化内容的 ReadWrite 操作。冲突诊断指出首个不匹配的字段、相机、双方节点与阶段。 |
+| RendererList | 在本次图中创建，使用 `BindRendererList` 或 `UseRendererList`。附件、采样和全局发布各自声明，显式使用 `SetGlobalTextureAfterPass` 声明发布顺序。 |
+| 内置纹理 | 在 `CollectTextureSlots` 声明必需的读槽。有回退逻辑的读取使用 `.AsOptional()` 并在录图时检查句柄。命名 Buffer 读取也要检查返回值。依赖生产者的分支用 `plan.Requires` 明确顺序。 |
+| 相机颜色 | 采样 ActiveColor 需中间目标。附件加载与着色器采样是不同操作。禁止采样或替换后备缓冲。非最终相机更换颜色时保留 Bridge 的写回。 |
+
+Depth、Normals、Motion 最早在 `AfterRenderingPrePasses` 使用。URP 会提前分配纹理，Bridge 按阶段隐藏未生产的输入。Motion 同时声明 Depth 以约束最早生成时间。Opaque 在 `BeforeRenderingTransparents` 起可读。空 Mask 可能触发 URP 发布已清空的纹理，按实际句柄判断。
+
+逐物体阴影在设置全局阴影资源后调用 `TsukuyomiCameraBridge.Restore`。它通过既有 URP asmref 访问内部接口。恢复节点在执行阶段从目标取得翻转方向，调用 `ScriptableRenderer.SetupCameraProperties`，然后获取当前帧上传器，只推送 Base 组。不要缓存上传器。恢复前后同时核对投影、灯光和裁剪平面。调整 viewport、scissor、depth bias、纹理、Buffer 或关键字时需指定最后一个消费者和恢复位置。CPU 对象状态在幂等的 `Deactivate` 中恢复。
 
 ## 资源和生命周期
 
@@ -146,6 +164,10 @@ Scene Scan 的静态相机 API 覆盖、子效果开关及渲染器注册在进�
 
 URP 会按相机渲染调用交换 History 缓冲；同帧重复渲染不能简单复用前一次的历史有效标志。SSGI 仅在帧号连续且参数、尺寸等条件兼容时使用历史，同帧重复、帧号跳跃和重置会使历史失效。
 
+ResourceHub、SSGI、Scene Outline 各自保存 `HistoryContinuity`。第一次使用、相机变化、同帧再渲染、帧号跳跃、尺寸或 Render Scale 变化、实际缩放路径变化、投影变化、单次移动超过 5 个世界单位、转角超过 45° 以及显式重置都会使历史失效。算法可叠加自己的判定。需要内容连续的效果应读取 `GetOrCreateHistoryTexture(..., out bool reallocated)` 的输出。即使底层 RTHandle 未变，返回 true 也必须先初始化。本次调用同一个键只在第一次访问时报告失效。
+
+`EndCamera` 负责恢复此次调用的外部状态。`EndContext` 释放录图时被替换的旧纹理和 Buffer，清理退休 Session 及已销毁相机。`Dispose` 负责最终释放。不要在录图过程中自行释放已导入图的资源，跨帧只保留底层对象。需要双缓冲的效果继续使用 URP 的相机历史。
+
 资源不足要让该节点 active=false；缺失可恢复资源可在 `PrepareRecording` 重试。初始化或准备的异常只标记对应运行时失效；不得使其他节点依赖未生产的输入。清理代码必须幂等。
 
 ## 内置模块边界
@@ -168,6 +190,6 @@ URP 会按相机渲染调用交换 History 缓冲；同帧重复渲染不能简�
 
 ## 验证
 
-本次重构的测试程序集、示例效果和临时验证代码已清理。运行所需的结构检查、缺失资源处理和类型保留逻辑仍然存在。
+Unity 6.7 回归工具、测试程序集与场景保留在 PackageDev 的 `Assets/TsukuyomiValidation/Phase1/`，验收记录见该项目的 `Docs/TsukuyomiRP-Unity-6.7-Phase1-RenderGraph.md`。使用 Unity Test Framework 运行 `Phase1.EditMode` 和 `Phase1.PlayMode`。计时时关闭 Frame Debugger 与 Render Graph Viewer。Profiler 中的 `Tsukuyomi.AddRenderPasses` 包含 `Tsukuyomi.CollectRequirements`，另看 `Tsukuyomi.Bridge.Record`。同名的 `.GC` 计数器仅统计 Editor 中相应调用线程的托管分配。
 
 提交效果前还需要真实 RenderGraph 录制和画面检查，覆盖 Game/Scene View/Preview、Camera Stack、同帧重复渲染、切换 Profile/Renderer、退出播放与资源释放。记录 CPU/GPU 基线。FSR3/DLSS 的硬件路径必须另行记录测试设备和结果。

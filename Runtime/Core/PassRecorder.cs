@@ -33,7 +33,7 @@ namespace Tsukuyomi.Rendering
             in TextureSlot slot,
             FrameResources frameResources)
         {
-            if (slot.Access == ResourceAccess.Read)
+            if (slot.Access == ResourceAccess.Read || slot.RequiresIntermediateColor)
                 return frameResources.ResolveRead(slot);
             if (slot.IsBuiltin)
             {
@@ -161,6 +161,8 @@ namespace Tsukuyomi.Rendering
             int passIndex,
             string passName)
         {
+            if (resources.IsActiveTargetBackBuffer)
+                throw new System.InvalidOperationException("Blit and color replacement require an intermediate camera target.");
             var parameters = new RenderGraphUtils.BlitMaterialParameters(source, destination, material, passIndex);
             renderGraph.AddBlitPass(parameters, passName: passName);
             SwapActiveColor(resources, destination);

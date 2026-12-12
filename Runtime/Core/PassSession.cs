@@ -282,7 +282,8 @@ namespace Tsukuyomi.Rendering
 
         public void Enqueue(ScriptableRenderer renderer, ref RenderingData data)
         {
-            if (!Valid || _disposed) return;
+            // Empty and all-disabled profiles have no owners to prepare, track or deactivate.
+            if (!Valid || _disposed || _owners.Count == 0) return;
             var camera = data.cameraData.camera;
             if (camera) { _cameras.Add(camera); _pendingCameras.Add(camera); }
             var mode = data.frameData.Get<UniversalRenderingData>().renderingMode;
@@ -309,11 +310,14 @@ namespace Tsukuyomi.Rendering
                 catch (Exception e) { _failedThisCamera.Add(pass.Owner); Report(pass.Id, e.ToString()); }
             }
             // Active can depend on the result of ResolveResources. Only preparation can filter requests here.
-            foreach (var pass in _passes)
+            using (PassProfiling.Requests.Measure())
             {
-                if (pass.Bridge == null || _failedThisCamera.Contains(pass.Owner)) continue;
-                try { pass.Bridge.CollectResourceRequirements(requirements, context.WithResources(pass.Resources).Frame); }
-                catch (Exception e) { _failedThisCamera.Add(pass.Owner); Report(pass.Id, e.ToString()); }
+                foreach (var pass in _passes)
+                {
+                    if (pass.Bridge == null || _failedThisCamera.Contains(pass.Owner)) continue;
+                    try { pass.Bridge.CollectResourceRequirements(requirements, context.WithResources(pass.Resources).Frame); }
+                    catch (Exception e) { _failedThisCamera.Add(pass.Owner); Report(pass.Id, e.ToString()); }
+                }
             }
             foreach (var service in _servicePrepareOrder) ResolveOwnerResources(service, context, ref data);
             foreach (var owner in _prepareOrder) ResolveOwnerResources(owner, context, ref data);

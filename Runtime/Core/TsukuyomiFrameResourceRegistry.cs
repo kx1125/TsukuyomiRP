@@ -31,6 +31,7 @@ namespace Tsukuyomi.Rendering
                 _frameResources = new FrameResources(data, this);
             else
                 _frameResources.Refresh(data);
+            _frameResources.RestrictInputs(_stage);
             return _frameResources;
         }
 

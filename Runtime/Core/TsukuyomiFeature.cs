@@ -24,6 +24,7 @@ namespace Tsukuyomi.Rendering
         }
         public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData renderingData)
         {
+            using var sample = PassProfiling.Enqueue.Measure();
             if (!isActive || _suspended)
             {
                 Retire(); ResetConfiguration();

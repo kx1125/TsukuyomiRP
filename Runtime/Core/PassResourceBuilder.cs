@@ -68,6 +68,10 @@ namespace Tsukuyomi.Rendering
         /// <summary>Declares access to an existing handle. Invalid optional handles are ignored.</summary>
         public TextureHandle UseTexture(TextureHandle handle, AccessFlags access)
         {
+            // The handle overload must enforce the same sampling rule as the slot overload.
+            // Raster attachment load/store is handled separately by ColorAttachment.
+            if ((access & AccessFlags.Read) != 0 && _frameResources != null && _frameResources.IsBackBufferColor(handle))
+                return TextureHandle.nullHandle;
             if (handle.IsValid())
                 _builder.UseTexture(handle, access);
             return handle;

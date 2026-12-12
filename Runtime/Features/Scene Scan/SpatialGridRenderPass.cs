@@ -93,7 +93,7 @@ namespace Tsukuyomi.Rendering
 
         public override void CollectTextureSlots(List<TextureSlot> slots)
         {
-            slots.Add(_color); slots.Add(_depth); slots.Add(_excluded);
+            slots.Add(_color); slots.Add(_depth); slots.Add(_excluded.AsOptional());
         }
 
         private bool Configure(Camera camera)

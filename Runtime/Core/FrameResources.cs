@@ -71,6 +71,13 @@ namespace Tsukuyomi.Rendering
             };
         }
 
+        internal TextureHandle ResolveRead(in TextureSlot slot)
+        {
+            if (!slot.IsBuiltin) return GetTexture(slot.Name, slot.CustomDesc);
+            if (IsActiveTargetBackBuffer && slot.RequiresIntermediateColor) return TextureHandle.nullHandle;
+            return GetBuiltin(slot.Builtin);
+        }
+
         public TextureHandle GetOrCreate(RenderGraph rg, string name, TextureDesc desc)
         {
             return _registry.GetOrCreateTexture(rg, name, desc);

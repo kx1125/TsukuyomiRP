@@ -41,8 +41,7 @@ namespace Tsukuyomi.Rendering
 
         // Reads never create a missing named resource, even if the supplied slot is writable.
         public TextureHandle ReadTexture(in TextureSlot slot)
-            => ReadTexture(slot.IsBuiltin ? _frameResources.GetBuiltin(slot.Builtin)
-                : _frameResources.GetTexture(slot.Name, slot.CustomDesc));
+            => ReadTexture(_frameResources.ResolveRead(slot));
 
         public BufferHandle ReadBuffer(BufferHandle handle) => UseBuffer(handle, AccessFlags.Read);
 

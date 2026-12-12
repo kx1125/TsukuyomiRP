@@ -118,7 +118,7 @@ namespace Tsukuyomi.Rendering
             {
                 var owner = _owners.Find(o => o.Id == builder.Owner) ?? _serviceOrder.Find(o => o.Id == builder.Owner);
                 if (!owner.RecordingPasses.Contains(pass)) owner.RecordingPasses.Add(pass);
-                item.Bridge = new TsukuyomiBridgePass(pass, builder.Resources) { OwnerId = builder.Owner };
+                item.Bridge = new TsukuyomiBridgePass(pass, builder.Resources) { Node = item };
                 item.Native = item.Bridge;
             }
             _passes.Add(item); return item;

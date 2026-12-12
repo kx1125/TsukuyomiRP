@@ -13,7 +13,9 @@ namespace Tsukuyomi.Rendering
         private readonly System.Collections.Generic.List<TextureSlot> _textureSlots = new();
         private readonly RenderPassBase _pass;
         private readonly ResourceHub _resourceHub;
-        internal string OwnerId { get; set; }
+        internal PassPlanNode Node { get; set; }
+        private bool _inputsCollected;
+        private string _reportedMissing;
 
         public TsukuyomiBridgePass(RenderPassBase pass, ResourceHub resourceHub)
         {
@@ -25,6 +27,7 @@ namespace Tsukuyomi.Rendering
         {
             ScriptableRenderPassInput inputs = ScriptableRenderPassInput.None;
             requiresIntermediateTexture = false;
+            _inputsCollected = false;
             bool active = _pass.Enabled && (!frame.HasValue || (_pass.IsActive(frame.Value)
                 && frame.Value.URPFrameData.GetOrCreate<ResourceRequirements>().CanRecord(_pass)));
             if (active)
@@ -32,6 +35,7 @@ namespace Tsukuyomi.Rendering
                 requiresIntermediateTexture = _pass.RequiresIntermediateColorTarget;
                 _textureSlots.Clear();
                 _pass.CollectTextureSlots(_textureSlots);
+                _inputsCollected = true;
                 foreach (TextureSlot slot in _textureSlots)
                 {
                     inputs |= ToRenderPassInput(slot);
@@ -50,7 +54,7 @@ namespace Tsukuyomi.Rendering
             var frameContext = new FrameContext(frameData, cameraResources);
             var resourceData = frameData.Get<UniversalResourceData>();
             var registry = frameData.GetOrCreate<TsukuyomiFrameResourceRegistry>();
-            registry.BeginPass(cameraData.camera, OwnerId ?? _pass.NodeId, renderPassEvent);
+            registry.BeginPass(cameraData.camera, Node?.Owner ?? _pass.NodeId, renderPassEvent);
             var frameResources = registry.GetFrameResources(resourceData);
             TextureHandle originalColor = frameResources.ActiveColor;
 
@@ -59,9 +63,12 @@ namespace Tsukuyomi.Rendering
             if (_pass.Enabled)
             {
                 RenderPassBase pass = _pass;
-                if (!pass.IsActive(frameContext)) return;
-                if (!frameData.GetOrCreate<ResourceRequirements>().CanRecord(pass)) return;
-                if (frameResources.IsActiveTargetBackBuffer && SamplesCameraColor(pass)) return;
+                if (!pass.IsActive(frameContext) || !frameData.GetOrCreate<ResourceRequirements>().CanRecord(pass)
+                    || !InputsReady(frameResources, cameraData.camera))
+                {
+                    if (Node != null) Node.IsScheduled = false;
+                    return;
+                }
 
                 pass.Setup(frameContext);
 
@@ -113,14 +120,37 @@ namespace Tsukuyomi.Rendering
             }
         }
 
-        private bool SamplesCameraColor(RenderPassBase pass)
+        private bool InputsReady(FrameResources resources, Camera camera)
         {
-            _textureSlots.Clear();
-            pass.CollectTextureSlots(_textureSlots);
+            if (Node != null)
+                foreach (var dependency in Node.Dependencies)
+                    if (!dependency.optional && !dependency.producer.IsScheduled) return false;
+            if (!_inputsCollected)
+            {
+                _textureSlots.Clear();
+                _pass.CollectTextureSlots(_textureSlots);
+            }
+            _inputsCollected = false;
             foreach (TextureSlot slot in _textureSlots)
-                if (slot.RequiresIntermediateColor)
-                    return true;
-            return false;
+            {
+                if (slot.Access != ResourceAccess.Read || slot.Optional) continue;
+                // CopyColor runs between AfterRenderingSkybox and BeforeRenderingTransparents.
+                bool available = slot.Builtin != BuiltinTexture.OpaqueTexture ||
+                    renderPassEvent >= RenderPassEvent.BeforeRenderingTransparents;
+                available &= resources.ResolveRead(slot).IsValid();
+                if (available) continue;
+#if UNITY_EDITOR || UNITY_ENABLE_CHECKS
+                if (_reportedMissing != slot.Name)
+                {
+                    _reportedMissing = slot.Name;
+                    Debug.LogWarning($"Tsukuyomi {_pass.Name} ({Node?.Owner ?? _pass.NodeId}) on {camera.name} at {renderPassEvent}: " +
+                        $"missing input '{slot.Name}' ({slot.Builtin}). Check its producer and injection point.");
+                }
+#endif
+                return false;
+            }
+            _reportedMissing = null;
+            return true;
         }
 
         internal void CollectResourceRequirements(ResourceRequirements requirements, in FrameContext frame)

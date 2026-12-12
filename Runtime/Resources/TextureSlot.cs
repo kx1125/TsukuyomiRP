@@ -18,6 +18,7 @@ namespace Tsukuyomi.Rendering
         public readonly BuiltinTexture Builtin;
         public readonly TextureDesc? CustomDesc;
         public readonly TextureBinding Binding;
+        public readonly bool Optional;
 
         public bool IsBuiltin => Builtin != BuiltinTexture.None;
 
@@ -45,6 +46,7 @@ namespace Tsukuyomi.Rendering
             Builtin = builtin;
             CustomDesc = null;
             Binding = binding;
+            Optional = false;
         }
 
         public TextureSlot(string name, ResourceAccess access, TextureDesc desc, TextureBinding binding = TextureBinding.Auto)
@@ -54,11 +56,22 @@ namespace Tsukuyomi.Rendering
             Builtin = BuiltinTexture.None;
             CustomDesc = desc;
             Binding = binding;
+            Optional = false;
         }
 
-        public TextureSlot WithBinding(TextureBinding binding) => CustomDesc.HasValue
-            ? new TextureSlot(Name, Access, CustomDesc.Value, binding)
-            : new TextureSlot(Name, Access, Builtin, binding);
+        private TextureSlot(in TextureSlot slot, TextureBinding binding, bool optional)
+        {
+            Name = slot.Name;
+            Access = slot.Access;
+            Builtin = slot.Builtin;
+            CustomDesc = slot.CustomDesc;
+            Binding = binding;
+            Optional = optional;
+        }
+
+        public TextureSlot WithBinding(TextureBinding binding) => new(this, binding, Optional);
+        /// <summary>The pass checks the handle itself and has a fallback if the producer is absent.</summary>
+        public TextureSlot AsOptional() => new(this, Binding, true);
 
         // Factory Methods
         public static TextureSlot Read(string name, BuiltinTexture builtin) => new TextureSlot(name, ResourceAccess.Read, builtin);

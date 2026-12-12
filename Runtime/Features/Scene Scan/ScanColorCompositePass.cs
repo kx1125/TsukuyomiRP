@@ -57,7 +57,7 @@ namespace Tsukuyomi.Rendering
         {
             slots.Add(_source); slots.Add(_depth);
             if (_requiresNormals) slots.Add(_normals);
-            if (_temporal.Active) slots.Add(_motion);
+            if (_temporal.Active) slots.Add(_motion.AsOptional());
         }
 
         private bool Configure(Camera camera, in SceneOutlineSettings outline)

@@ -157,7 +157,7 @@ namespace Tsukuyomi.Rendering
         public override void CollectTextureSlots(System.Collections.Generic.List<TextureSlot> slots)
         {
             slots.Add(depth);
-            slots.Add(mainShadowMap);
+            slots.Add(mainShadowMap.AsOptional());
         }
 
         public override string Name => "Screen Space Shadows";

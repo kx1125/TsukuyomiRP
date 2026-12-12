@@ -33,13 +33,11 @@ namespace Tsukuyomi.Rendering
             in TextureSlot slot,
             FrameResources frameResources)
         {
+            if (slot.Access == ResourceAccess.Read)
+                return frameResources.ResolveRead(slot);
             if (slot.IsBuiltin)
             {
                 return frameResources.GetBuiltin(slot.Builtin);
-            }
-            else if (slot.Access == ResourceAccess.Read)
-            {
-                return frameResources.GetTexture(slot.Name, slot.CustomDesc);
             }
             else if (slot.CustomDesc.HasValue)
             {

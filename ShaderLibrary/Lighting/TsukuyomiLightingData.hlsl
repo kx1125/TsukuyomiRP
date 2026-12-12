@@ -18,18 +18,20 @@
     #endif
 #endif
 
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiUrpLighting.hlsl"
+
 struct TsukuyomiLightingData
 {
-    half3 giColor;
-    half3 mainLightColor;
-    half3 additionalLightsColor;
-    half3 vertexLightingColor;
-    half3 emissionColor;
+    URP_LIGHT_ACCUM3 giColor;
+    URP_LIGHT_ACCUM3 mainLightColor;
+    URP_LIGHT_ACCUM3 additionalLightsColor;
+    URP_LIGHT_ACCUM3 vertexLightingColor;
+    URP_LIGHT_ACCUM3 emissionColor;
 };
 
-half3 TsukuyomiCalculateLightingColor(TsukuyomiLightingData lightingData, half3 albedo)
+URP_LIGHT_ACCUM3 TsukuyomiCalculateLightingColor(TsukuyomiLightingData lightingData, half3 albedo)
 {
-    half3 lightingColor = half3(0.0h, 0.0h, 0.0h);
+    URP_LIGHT_ACCUM3 lightingColor = half3(0.0h, 0.0h, 0.0h);
 
     if (IsOnlyAOLightingFeatureEnabled())
     {
@@ -66,9 +68,9 @@ half3 TsukuyomiCalculateLightingColor(TsukuyomiLightingData lightingData, half3 
     return lightingColor;
 }
 
-half4 TsukuyomiCalculateFinalColor(TsukuyomiLightingData lightingData, half alpha)
+URP_LIGHT_ACCUM4 TsukuyomiCalculateFinalColor(TsukuyomiLightingData lightingData, half alpha)
 {
-    return half4(TsukuyomiCalculateLightingColor(lightingData, 1.0h), alpha);
+    return URP_LIGHT_ACCUM4(TsukuyomiCalculateLightingColor(lightingData, 1.0h), alpha);
 }
 
 TsukuyomiLightingData TsukuyomiCreateLightingData(InputData inputData, SurfaceData surfaceData)

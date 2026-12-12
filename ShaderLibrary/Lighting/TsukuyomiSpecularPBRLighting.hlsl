@@ -69,7 +69,7 @@ TsukuyomiOpenPBRResponse SpecularPBRLightingHigh(InputData inputData, TsukuyomiO
         p.material.baseColor * (1.0 - p.material.metalness), occlusion, p.baseSpecular.f0 * specularStrength);
     uint layers = GetMeshRenderingLayer();
     half4 shadowMask = CalculateShadowMask(inputData);
-    Light main = GetMainLight(inputData.shadowCoord, inputData.positionWS, shadowMask);
+    Light main = TsukuyomiMainLight(inputData, shadowMask);
     MixRealtimeAndBakedGI(main, inputData.normalWS, inputData.bakedGI);
     TsukuyomiOpenPBREnvironment environment = TsuOPBRURPSampleEnvironment(p, inputData, options, true);
     TsukuyomiOpenPBRResponse result = TsukuyomiOpenPBREvaluateIBLHigh(p, environment, specularStrength);
@@ -85,7 +85,7 @@ TsukuyomiOpenPBRResponse SpecularPBRLightingHigh(InputData inputData, TsukuyomiO
     [loop] for (uint lightIndex = 0; lightIndex < min(URP_FP_DIRECTIONAL_LIGHTS_COUNT, MAX_VISIBLE_LIGHTS); ++lightIndex)
     {
         CLUSTER_LIGHT_LOOP_SUBTRACTIVE_LIGHT_CHECK
-        Light light = GetAdditionalLight(lightIndex, inputData.positionWS, shadowMask);
+        Light light = TsukuyomiAdditionalLight(lightIndex, inputData.positionWS, shadowMask);
 #if defined(_LIGHT_LAYERS)
         if (IsMatchingLightLayer(light.layerMask, layers))
 #endif
@@ -93,7 +93,7 @@ TsukuyomiOpenPBRResponse SpecularPBRLightingHigh(InputData inputData, TsukuyomiO
     }
 #endif
     LIGHT_LOOP_BEGIN(pixelLightCount)
-        Light light = GetAdditionalLight(lightIndex, inputData.positionWS, shadowMask);
+        Light light = TsukuyomiAdditionalLight(lightIndex, inputData.positionWS, shadowMask);
 #if defined(_LIGHT_LAYERS)
         if (IsMatchingLightLayer(light.layerMask, layers))
 #endif

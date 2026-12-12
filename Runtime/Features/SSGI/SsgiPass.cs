@@ -116,6 +116,7 @@ namespace Tsukuyomi.Rendering
         private static readonly int RayMarchingFallbackHierarchyId = Shader.PropertyToID("_RayMarchingFallbackHierarchy");
         private static readonly int IndirectDiffuseFrameIndexId = Shader.PropertyToID("_IndirectDiffuseFrameIndex");
         private static readonly int EnableProbeVolumesId = Shader.PropertyToID("_SsgiEnableProbeVolumes");
+        private static readonly int HistoryExposureId = Shader.PropertyToID("_TsukuyomiHistoryExposure");
         private static readonly int HistoryValidId = Shader.PropertyToID("_HistoryValid");
         private static readonly int DenoiserRadiusId = Shader.PropertyToID("_DenoiserRadius");
         private static readonly int GlobalTextureId = Shader.PropertyToID("_TsukuyomiScreenSpaceGlobalIlluminationTexture");
@@ -237,6 +238,7 @@ namespace Tsukuyomi.Rendering
             public Matrix4x4 ViewProjection;
             public Matrix4x4 InverseViewProjection;
             public bool HistoryValid;
+            public float HistoryExposure;
             public Matrix4x4 PreviousInverseViewProjection;
             public Vector2 JitterDeltaUv;
             public TextureHandle HistoryColor;
@@ -475,6 +477,7 @@ namespace Tsukuyomi.Rendering
             passData.TraceHeight = traceHeight;
             passData.ViewProjection = viewProjection;
             passData.HistoryValid = historyValid;
+            passData.HistoryExposure = temporal.HistoryColorScale;
             passData.HistoryColor = historyColor;
             passData.HistoryDepth = historyDepth;
             passData.PreviousNormalHistory = previousNormalHistory;
@@ -502,6 +505,8 @@ namespace Tsukuyomi.Rendering
                 graphContext.cmd.SetKeyword(s_GlobalKeyword, true);
 
                 SetResolution(graphContext.cmd, state.TraceCompute, state.FullResolution, state.HalfColorResolution);
+                graphContext.cmd.SetComputeFloatParam(state.TraceCompute, HistoryExposureId, state.HistoryExposure);
+                graphContext.cmd.SetComputeFloatParam(state.TemporalCompute, HistoryExposureId, state.HistoryExposure);
                 graphContext.cmd.SetComputeTextureParam(state.TraceCompute, state.DownsampleHistoryKernel, HistoryColorTextureId, state.HistoryColor);
                 graphContext.cmd.SetComputeTextureParam(state.TraceCompute, state.DownsampleHistoryKernel, HistoryColorHalfTextureRwId, state.HistoryColorHalf);
                 Dispatch(graphContext.cmd, state.TraceCompute, state.DownsampleHistoryKernel, (int)state.HalfColorResolution.x, (int)state.HalfColorResolution.y);

@@ -97,21 +97,13 @@ void GlassInitializeInputData(GlassVaryings input, half3 normalTS, out InputData
 #endif
 }
 
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiUrpLighting.hlsl"
+
 void GlassInitializeBakedGIData(GlassVaryings input, inout InputData inputData)
 {
-#if defined(_SCREEN_SPACE_IRRADIANCE)
-    inputData.bakedGI = SAMPLE_GI(_ScreenSpaceIrradiance, input.positionCS.xy);
-#elif defined(DYNAMICLIGHTMAP_ON)
-    inputData.bakedGI = SAMPLE_GI(input.staticLightmapUV, input.dynamicLightmapUV, input.vertexSH, inputData.normalWS);
-    inputData.shadowMask = SAMPLE_SHADOWMASK(input.staticLightmapUV);
-#elif !defined(LIGHTMAP_ON) && (defined(PROBE_VOLUMES_L1) || defined(PROBE_VOLUMES_L2))
-    inputData.bakedGI = SAMPLE_GI(input.vertexSH,
-        GetAbsolutePositionWS(inputData.positionWS), inputData.normalWS, inputData.viewDirectionWS,
-        input.positionCS.xy, input.probeOcclusion, inputData.shadowMask);
-#else
-    inputData.bakedGI = SAMPLE_GI(input.staticLightmapUV, input.vertexSH, inputData.normalWS);
-    inputData.shadowMask = SAMPLE_SHADOWMASK(input.staticLightmapUV);
-#endif
+    TsukuyomiInitializeGI(inputData, input.positionCS.xy, inputData.normalWS,
+        TSUKUYOMI_GI_STATIC(input), TSUKUYOMI_GI_DYNAMIC(input), TSUKUYOMI_GI_SH(input),
+        TSUKUYOMI_GI_OCCLUSION(input), true);
 }
 
 GlassVaryings GlassForwardVertex(GlassAttributes input)
@@ -222,7 +214,7 @@ half3 GlassSampleTransmission(
 {
     float2 refractedUv = saturate(GlassComputeSphereRefractedUv(
         screenUv, positionWS, normalWS, viewDirectionWS));
-    return SampleSceneColor(refractedUv);
+    return SampleSceneColor(refractedUv) * GetInvPreExposureMultiplier();
 }
 
 half3 GlassEvaluateDirectSpecular(InputData inputData, SurfaceData surfaceData)
@@ -403,12 +395,12 @@ void GlassForwardFragment(GlassVaryings input, out half4 outColor : SV_Target0)
 
 #if defined(_REFRACTION_OFF)
     half3 color = environmentReflection + matCap + directSpecularLighting;
-    color = MixFog(color, inputData.fogCoord);
+    color = TsukuyomiFoggedColor(color, inputData.fogCoord);
     outColor = half4(color, transmissionOpacity * reflectionMask);
 #else
     half3 color = lerp(transmission, environmentReflection + matCap, reflectionMask)
     + directSpecularLighting;
-    color = MixFog(color, inputData.fogCoord);
+    color = TsukuyomiFoggedColor(color, inputData.fogCoord);
 
     outColor = half4(color, 1.0h);
 #endif

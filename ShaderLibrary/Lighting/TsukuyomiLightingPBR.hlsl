@@ -107,7 +107,7 @@ half3 TsukuyomiLightingPhysicallyBased(BRDFData brdfData, BRDFData brdfDataClear
         surfaceData.clearCoatMask, specularHighlightsOff, aoFactor);
 }
 
-half4 TsukuyomiFragmentPBR(InputData inputData, SurfaceData surfaceData)
+URP_LIGHT_ACCUM4 TsukuyomiFragmentPBR(InputData inputData, SurfaceData surfaceData)
 {
 #if defined(_SPECULARHIGHLIGHTS_OFF)
     bool specularHighlightsOff = true;
@@ -149,7 +149,7 @@ half4 TsukuyomiFragmentPBR(InputData inputData, SurfaceData surfaceData)
     TsukuyomiPcssShadow shadow;
     Light mainLight = TsukuyomiGetPcssMainLight(inputData, shadowMask, shadow);
 #else
-    Light mainLight = GetMainLight(inputData.shadowCoord, inputData.positionWS, shadowMask);
+    Light mainLight = TsukuyomiMainLight(inputData, shadowMask);
 #endif
 
     MixRealtimeAndBakedGI(mainLight, inputData.normalWS, inputData.bakedGI);
@@ -190,7 +190,7 @@ half4 TsukuyomiFragmentPBR(InputData inputData, SurfaceData surfaceData)
     {
         CLUSTER_LIGHT_LOOP_SUBTRACTIVE_LIGHT_CHECK
 
-        Light light = GetAdditionalLight(lightIndex, inputData.positionWS, shadowMask);
+        Light light = TsukuyomiAdditionalLight(lightIndex, inputData.positionWS, shadowMask);
 
         #ifdef _LIGHT_LAYERS
         if (IsMatchingLightLayer(light.layerMask, meshRenderingLayers))
@@ -203,7 +203,7 @@ half4 TsukuyomiFragmentPBR(InputData inputData, SurfaceData surfaceData)
     #endif
 
     LIGHT_LOOP_BEGIN(pixelLightCount)
-        Light light = GetAdditionalLight(lightIndex, inputData.positionWS, shadowMask);
+        Light light = TsukuyomiAdditionalLight(lightIndex, inputData.positionWS, shadowMask);
 
         #ifdef _LIGHT_LAYERS
         if (IsMatchingLightLayer(light.layerMask, meshRenderingLayers))
@@ -219,7 +219,7 @@ half4 TsukuyomiFragmentPBR(InputData inputData, SurfaceData surfaceData)
     lightingData.vertexLightingColor += inputData.vertexLighting * brdfData.diffuse;
 #endif
 
-#if REAL_IS_HALF
+#if REAL_IS_HALF && !defined(_EXPOSURE)
     return min(TsukuyomiCalculateFinalColor(lightingData, surfaceData.alpha), HALF_MAX);
 #else
     return TsukuyomiCalculateFinalColor(lightingData, surfaceData.alpha);

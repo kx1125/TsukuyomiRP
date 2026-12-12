@@ -29,6 +29,7 @@ float4x4 _SsgiInverseViewProjection;
 float4x4 _SsgiPreviousInverseViewProjection;
 float2 _SsgiJitterDelta;
 int _HistoryValid;
+float _TsukuyomiHistoryExposure;
 
 [numthreads(SSGI_TILE_SIZE, SSGI_TILE_SIZE, 1)]
 void CopyNormals(uint3 dispatchThreadId : SV_DispatchThreadID)
@@ -94,6 +95,7 @@ void TemporalAccumulation(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 
     float4 history = _HistoryIndirectDiffuseTexture.SampleLevel(sampler_LinearClamp, previousUv, 0);
+    history.rgb *= _TsukuyomiHistoryExposure;
     float sampleCount;
     float historyWeight = DenoiseTemporalHistoryWeight(history.a, 32.0, 0.95, sampleCount);
     _OutputIndirectDiffuseHistoryRW[coord] = float4(lerp(current.rgb, history.rgb, historyWeight), sampleCount);

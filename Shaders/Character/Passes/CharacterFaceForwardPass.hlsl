@@ -74,26 +74,19 @@ TsukuyomiFaceVaryings TsukuyomiFaceForwardVertex(TsukuyomiFaceAttributes input)
     return output;
 }
 
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiUrpLighting.hlsl"
+
 void TsukuyomiFaceInitializeGI(TsukuyomiFaceVaryings input, TsukuyomiFaceFrame frame, inout InputData data)
 {
-    data.shadowMask = 1.0;
-#if defined(PROBE_VOLUMES_L1) || defined(PROBE_VOLUMES_L2)
-    float4 vertexOcclusion = 1.0.xxxx;
-#ifdef USE_APV_PROBE_OCCLUSION
-    vertexOcclusion = input.probeOcclusion;
-#endif
-    // Call the APV function directly: SAMPLE_GI changes signature when screen GI
-    // is enabled, but APV occlusion is still needed for the light shadow mask.
-    data.bakedGI = SampleProbeVolumePixel(input.vertexSH, GetAbsolutePositionWS(data.positionWS),
-        frame.giNormalWS, data.viewDirectionWS, input.positionCS.xy, vertexOcclusion, data.shadowMask);
-#else
-    // The G mask is a per-pixel quantity; don't reuse SH baked with a mesh normal.
+    TsukuyomiInitializeGI(data, input.positionCS.xy, frame.giNormalWS,
+        float2(0,0), float2(0,0), input.vertexSH,
+        TSUKUYOMI_GI_OCCLUSION(input), false);
+#if !defined(_SCREEN_SPACE_IRRADIANCE) && !defined(PROBE_VOLUMES_L1) && !defined(PROBE_VOLUMES_L2)
+    // Face normals depend on a pixel mask. Re-evaluate SH with the stylized normal.
     data.bakedGI = SampleSH(frame.giNormalWS);
 #endif
-#if defined(_TSUKUYOMI_SCREEN_SPACE_GLOBAL_ILLUMINATION)
-    data.bakedGI = SampleTsukuyomiScreenSpaceGlobalIllumination(data.normalizedScreenSpaceUV);
-#elif defined(_SCREEN_SPACE_IRRADIANCE)
-    data.bakedGI = SampleScreenSpaceGI(input.positionCS.xy);
+#if defined(_TSUKUYOMI_SCREEN_SPACE_GLOBAL_ILLUMINATION) && !defined(LIGHTMAP_ON) && !defined(DYNAMICLIGHTMAP_ON)
+    if (!false) data.bakedGI = SampleTsukuyomiScreenSpaceGlobalIllumination(data.normalizedScreenSpaceUV);
 #endif
 }
 
@@ -146,7 +139,7 @@ half4 TsukuyomiFaceForwardFragment(TsukuyomiFaceVaryings input,
 #endif
     float3 color = TsukuyomiFaceCompose(surface, main, additional, inputData.bakedGI,
         mainLight.color * mainLight.distanceAttenuation);
-    return half4(MixFog(color, inputData.fogCoord), 1.0);
+    return half4(TsukuyomiFoggedColor(color, inputData.fogCoord), 1.0);
 }
 
 #endif

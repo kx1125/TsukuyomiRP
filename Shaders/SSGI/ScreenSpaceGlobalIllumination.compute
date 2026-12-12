@@ -23,6 +23,7 @@
 Texture2D<float> _DepthPyramid;
 StructuredBuffer<int2> _DepthPyramidMipLevelOffsets;
 Texture2D<float4> _MotionVectorTexture;
+float _TsukuyomiHistoryExposure;
 Texture2D<float4> _HistoryColorTexture;
 Texture2D<float4> _HistoryColorHalfTexture;
 Texture2D<float> _HistoryDepthTexture;
@@ -165,7 +166,7 @@ void DownsampleHistoryColor(uint3 dispatchThreadId : SV_DispatchThreadID)
     color += _HistoryColorTexture.SampleLevel(sampler_LinearClamp, sourceUv + float2(texelSize.x, 0.0), 0).rgb;
     color += _HistoryColorTexture.SampleLevel(sampler_LinearClamp, sourceUv + float2(0.0, texelSize.y), 0).rgb;
     color += _HistoryColorTexture.SampleLevel(sampler_LinearClamp, sourceUv + texelSize, 0).rgb;
-    _HistoryColorHalfTextureRW[outputCoord] = float4(color * 0.25, 1.0);
+    _HistoryColorHalfTextureRW[outputCoord] = float4(color * (0.25 * _TsukuyomiHistoryExposure), 1.0);
 }
 
 #if defined(TRACE_SSGI)

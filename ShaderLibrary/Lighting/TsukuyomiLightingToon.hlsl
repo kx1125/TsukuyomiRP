@@ -50,7 +50,7 @@ Light TsukuyomiGetToonMainLight(InputData inputData, half4 shadowMask, out half4
     }
     return light;
 #else
-    return GetMainLight(inputData.shadowCoord, inputData.positionWS, shadowMask);
+    return TsukuyomiMainLight(inputData, shadowMask);
 #endif
 }
 
@@ -217,7 +217,7 @@ half3 TsukuyomiLightingToon(ToonBRDFData brdfData, ToonBRDFData brdfDataClearCoa
         surfaceData.clearCoatMask, aoFactor, diffuseOverride);
 }
 
-half4 TsukuyomiFragmentToon(InputData inputData, ToonSurfaceData surfaceData)
+URP_LIGHT_ACCUM4 TsukuyomiFragmentToon(InputData inputData, ToonSurfaceData surfaceData)
 {
     // Filter highlights smaller than a pixel before building the BRDF so the
     // toon mask and GGX amplitude use the same antialiased roughness.
@@ -280,7 +280,7 @@ half4 TsukuyomiFragmentToon(InputData inputData, ToonSurfaceData surfaceData)
     {
         CLUSTER_LIGHT_LOOP_SUBTRACTIVE_LIGHT_CHECK
 
-        Light light = GetAdditionalLight(lightIndex, inputData.positionWS, shadowMask);
+        Light light = TsukuyomiAdditionalLight(lightIndex, inputData.positionWS, shadowMask);
 
         #ifdef _LIGHT_LAYERS
         if (IsMatchingLightLayer(light.layerMask, meshRenderingLayers))
@@ -293,7 +293,7 @@ half4 TsukuyomiFragmentToon(InputData inputData, ToonSurfaceData surfaceData)
     #endif
 
     LIGHT_LOOP_BEGIN(pixelLightCount)
-        Light light = GetAdditionalLight(lightIndex, inputData.positionWS, shadowMask);
+        Light light = TsukuyomiAdditionalLight(lightIndex, inputData.positionWS, shadowMask);
 
         #ifdef _LIGHT_LAYERS
         if (IsMatchingLightLayer(light.layerMask, meshRenderingLayers))
@@ -305,7 +305,7 @@ half4 TsukuyomiFragmentToon(InputData inputData, ToonSurfaceData surfaceData)
     LIGHT_LOOP_END
 #endif
 
-#if REAL_IS_HALF
+#if REAL_IS_HALF && !defined(_EXPOSURE)
     return min(TsukuyomiCalculateFinalColor(lightingData, surfaceData.alpha), HALF_MAX);
 #else
     //lightingData.mainLightColor = 0;

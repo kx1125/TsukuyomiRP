@@ -4,6 +4,8 @@
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Debug/Debugging3D.hlsl"
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Toon/ToonBRDFData.hlsl"
 
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiUrpLighting.hlsl"
+
 #if defined(DEBUG_DISPLAY)
 
 // URP debug-display overloads operating directly on Toon material data.
@@ -217,20 +219,10 @@ bool CanDebugOverrideOutputColor(inout InputData inputData, inout ToonSurfaceDat
             {
                 // If we've modified any data we'll need to re-sample the GI to ensure that everything works correctly...
 
-                #if defined(_SCREEN_SPACE_IRRADIANCE)
-                // In screen space irradiance mode the final pixel values have already been resolved so we cannot reevaluate here.
-                #elif defined(DYNAMICLIGHTMAP_ON)
-                inputData.bakedGI = SAMPLE_GI(inputData.staticLightmapUV, inputData.dynamicLightmapUV.xy, inputData.vertexSH, inputData.normalWS);
-                #elif !defined(LIGHTMAP_ON) && (defined(PROBE_VOLUMES_L1) || defined(PROBE_VOLUMES_L2))
-                inputData.bakedGI = SAMPLE_GI(inputData.vertexSH,
-                    GetAbsolutePositionWS(inputData.positionWS),
-                    inputData.normalWS,
-                    inputData.viewDirectionWS,
-                    inputData.positionCS.xy,
-                    inputData.probeOcclusion,
-                    inputData.shadowMask);
-                #else
-                inputData.bakedGI = SAMPLE_GI(inputData.staticLightmapUV, inputData.vertexSH, inputData.normalWS);
+                #if !defined(_SCREEN_SPACE_IRRADIANCE)
+                TsukuyomiInitializeGI(inputData, inputData.positionCS.xy, inputData.normalWS,
+                    inputData.staticLightmapUV, inputData.dynamicLightmapUV, inputData.vertexSH,
+                    TSUKUYOMI_GI_OCCLUSION(inputData), IsSurfaceTypeTransparent());
                 #endif
             }
         }

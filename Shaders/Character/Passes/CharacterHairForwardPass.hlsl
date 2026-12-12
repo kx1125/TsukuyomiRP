@@ -64,27 +64,15 @@ void CharacterHairInitializeInputData(
     characterInputData.inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(input.positionCS);
 }
 
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiUrpLighting.hlsl"
+
 void CharacterHairInitializeGIData(CharacterHairVaryings input, inout InputData inputData)
 {
-#if defined(_TSUKUYOMI_SCREEN_SPACE_GLOBAL_ILLUMINATION)
-    inputData.bakedGI = SampleTsukuyomiScreenSpaceGlobalIllumination(inputData.normalizedScreenSpaceUV);
-#elif defined(_SCREEN_SPACE_IRRADIANCE)
-    inputData.bakedGI = SampleScreenSpaceGI(input.positionCS.xy);
-#elif defined(PROBE_VOLUMES_L1) || defined(PROBE_VOLUMES_L2)
-    float4 apvProbeOcclusion = 1.0;
-#ifdef USE_APV_PROBE_OCCLUSION
-    apvProbeOcclusion = input.probeOcclusion;
-#endif
-    inputData.bakedGI = SAMPLE_GI(
-        input.vertexSH,
-        GetAbsolutePositionWS(inputData.positionWS),
-        inputData.normalWS,
-        inputData.viewDirectionWS,
-        input.positionCS.xy,
-        apvProbeOcclusion,
-        apvProbeOcclusion);
-#else
-    inputData.bakedGI = SampleSHPixel(input.vertexSH, inputData.normalWS);
+    TsukuyomiInitializeGI(inputData, input.positionCS.xy, inputData.normalWS,
+        float2(0,0), float2(0,0), input.vertexSH,
+        TSUKUYOMI_GI_OCCLUSION(input), false);
+#if defined(_TSUKUYOMI_SCREEN_SPACE_GLOBAL_ILLUMINATION) && !defined(LIGHTMAP_ON) && !defined(DYNAMICLIGHTMAP_ON)
+    if (!false) inputData.bakedGI = SampleTsukuyomiScreenSpaceGlobalIllumination(inputData.normalizedScreenSpaceUV);
 #endif
 }
 
@@ -293,7 +281,7 @@ half4 CharacterHairForwardFragment(CharacterHairVaryings input, half facing : VF
     color += hairData.surface.albedo * characterInputData.inputData.bakedGI * hairData.surface.occlusion;
     color += hairData.surface.emission;
 
-    return half4(color, 1.0h);
+    return half4(TsukuyomiCameraColor(color), 1.0h);
 }
 
 #endif

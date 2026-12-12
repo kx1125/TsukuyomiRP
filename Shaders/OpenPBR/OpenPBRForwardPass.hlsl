@@ -126,38 +126,15 @@ void TsukuyomiPBRInitializeInputData(TsukuyomiPBRVaryings input, half3 normalTS,
 #endif
 }
 
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiUrpLighting.hlsl"
+
 void TsukuyomiPBRInitializeBakedGIData(TsukuyomiPBRVaryings input, inout InputData inputData)
 {
+    TsukuyomiInitializeGI(inputData, input.positionCS.xy, inputData.normalWS,
+        TSUKUYOMI_GI_STATIC(input), TSUKUYOMI_GI_DYNAMIC(input), TSUKUYOMI_GI_SH(input),
+        TSUKUYOMI_GI_OCCLUSION(input), IsSurfaceTypeTransparent());
 #if defined(_TSUKUYOMI_SCREEN_SPACE_GLOBAL_ILLUMINATION) && !defined(LIGHTMAP_ON) && !defined(DYNAMICLIGHTMAP_ON)
-    // Preserve probe occlusion for realtime shadow mixing before SSGI replaces indirect diffuse.
-    #if defined(PROBE_VOLUMES_L1) || defined(PROBE_VOLUMES_L2)
-    inputData.bakedGI = SAMPLE_GI(input.vertexSH,
-        GetAbsolutePositionWS(inputData.positionWS),
-        inputData.normalWS,
-        inputData.viewDirectionWS,
-        input.positionCS.xy,
-        input.probeOcclusion,
-        inputData.shadowMask);
-    #else
-    inputData.shadowMask = SAMPLE_SHADOWMASK(input.staticLightmapUV);
-    #endif
-    inputData.bakedGI = SampleTsukuyomiScreenSpaceGlobalIllumination(inputData.normalizedScreenSpaceUV);
-#elif defined(_SCREEN_SPACE_IRRADIANCE)
-    inputData.bakedGI = SAMPLE_GI(_ScreenSpaceIrradiance, input.positionCS.xy);
-#elif defined(DYNAMICLIGHTMAP_ON)
-    inputData.bakedGI = SAMPLE_GI(input.staticLightmapUV, input.dynamicLightmapUV, input.vertexSH, inputData.normalWS);
-    inputData.shadowMask = SAMPLE_SHADOWMASK(input.staticLightmapUV);
-#elif !defined(LIGHTMAP_ON) && (defined(PROBE_VOLUMES_L1) || defined(PROBE_VOLUMES_L2))
-    inputData.bakedGI = SAMPLE_GI(input.vertexSH,
-        GetAbsolutePositionWS(inputData.positionWS),
-        inputData.normalWS,
-        inputData.viewDirectionWS,
-        input.positionCS.xy,
-        input.probeOcclusion,
-        inputData.shadowMask);
-#else
-    inputData.bakedGI = SAMPLE_GI(input.staticLightmapUV, input.vertexSH, inputData.normalWS);
-    inputData.shadowMask = SAMPLE_SHADOWMASK(input.staticLightmapUV);
+    if (!IsSurfaceTypeTransparent()) inputData.bakedGI = SampleTsukuyomiScreenSpaceGlobalIllumination(inputData.normalizedScreenSpaceUV);
 #endif
 }
 
@@ -265,12 +242,12 @@ void TsukuyomiPBRForwardFragment(
     options.indirectSpecularIntensity = _IndirectSpecularIntensity;
     options.horizonOcclusionPower = _HorizonOcclusionPower;
 #if TSUKUYOMI_OPENPBR_SAMPLE_HIGH
-    half4 color = half4(TsukuyomiOpenPBRFragmentHigh(inputData, p, options), surfaceData.alpha);
+    URP_LIGHT_ACCUM4 color = half4(TsukuyomiOpenPBRFragmentHigh(inputData, p, options), surfaceData.alpha);
 #else
-    half4 color = half4(TsukuyomiOpenPBRFragmentBalanced(inputData, p, options), surfaceData.alpha);
+    URP_LIGHT_ACCUM4 color = half4(TsukuyomiOpenPBRFragmentBalanced(inputData, p, options), surfaceData.alpha);
 #endif
     color.rgb += surfaceData.emission;
-    color.rgb = MixFog(color.rgb, inputData.fogCoord);
+    color.rgb = TsukuyomiFoggedColor(color.rgb, inputData.fogCoord);
     color.a = OutputAlpha(color.a, IsSurfaceTypeTransparent());
 
     outColor = color;

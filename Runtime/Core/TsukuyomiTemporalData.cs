@@ -19,6 +19,7 @@ namespace Tsukuyomi.Rendering
             public Vector2Int Output;
             public UpscalingStatus Status;
             public int Revision;
+            public float Exposure;
         }
         private static readonly ConditionalWeakTable<Camera, History> Histories = new();
         private History _history;
@@ -27,6 +28,7 @@ namespace Tsukuyomi.Rendering
         public Matrix4x4 View, Projection, PreviousView, PreviousProjection;
         public TextureHandle Motion, Exposure;
         public bool TemporalAA, ResetHistory, Recorded;
+        public float PreExposure, PreviousPreExposure, HistoryColorScale;
         public string ResolvedId;
         public UpscalingIO.MotionVectorDomain MotionDomain;
         public UpscalingIO.MotionVectorDirection MotionDirection;
@@ -57,6 +59,15 @@ namespace Tsukuyomi.Rendering
             self.JitterUv = HistoryTextureHelper.CalculateJitterUv(GL.GetGPUProjectionMatrix(data.GetProjectionMatrix(), true),
                 GL.GetGPUProjectionMatrix(self.Projection, true));
             self.ResetHistory = !h.Continuity.Advance(data) || h.Output != self.Output;
+            self.PreExposure = Bridge.PreExposure();
+            self.PreviousPreExposure = h.Exposure;
+            float ratio = self.PreExposure / h.Exposure;
+            if (!(self.PreExposure > 0 && self.PreExposure < float.PositiveInfinity &&
+                  ratio > 0 && ratio < float.PositiveInfinity))
+                self.ResetHistory = true;
+            self.HistoryColorScale = self.ResetHistory ? 1 : ratio;
+            h.Exposure = self.PreExposure;
+            if (self.ResetHistory) self.PreviousPreExposure = self.PreExposure;
             self.PreviousView = self.ResetHistory ? self.View : h.View;
             self.PreviousProjection = self.ResetHistory ? self.Projection : h.Projection;
             self.PreviousJitterPixels = self.ResetHistory ? self.JitterPixels : h.Jitter;

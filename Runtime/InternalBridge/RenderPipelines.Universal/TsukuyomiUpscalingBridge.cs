@@ -6,6 +6,16 @@ namespace UnityEngine.Rendering.Universal
         internal static Vector2 Jitter(UniversalCameraData camera) => camera.subpixelJitter;
         internal static Matrix4x4 Projection(UniversalCameraData camera) => camera.GetProjectionMatrixNoJitter();
         internal static RenderGraphModule.TextureHandle Exposure(UniversalResourceData resources) => resources.exposureMultiplier;
+        // Matches ExposurePass.RecordRenderGraph for URP 17.7. The upscaler IO remains exposure-neutral.
+        internal static float PreExposure()
+        {
+            if (!GraphicsSettings.TryGetRenderPipelineSettings<URPExposureSettings>(out var settings) || !settings.UseExposure)
+                return 1;
+            var exposure = VolumeManager.instance.stack?.GetComponent<ExposureVolume>();
+            return exposure != null && exposure.mode.value == ExposureVolume.Mode.Fixed
+                ? Mathf.Pow(2f, -exposure.GetClampedFixedExposure()) : 1f;
+        }
+
         internal static string Resolve(UniversalCameraData camera)
         {
             if (camera.imageScalingMode != ImageScalingMode.Upscaling) return "";

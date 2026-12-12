@@ -132,13 +132,9 @@ namespace Tsukuyomi.Rendering
 
             sharedShadows.Shadowmap = shadowTexture;
 
-            if (cameraData.renderer is UniversalRenderer renderer)
-            {
-                TextureHandle cameraTarget = resourceData.activeColorTexture.IsValid()
-                    ? resourceData.activeColorTexture
-                    : resourceData.activeDepthTexture;
-                renderer.SetupRenderGraphCameraProperties(renderGraph, cameraTarget);
-            }
+            if (cameraData.renderer is UniversalRenderer)
+                TsukuyomiCameraBridge.Restore(renderGraph, frameData, resourceData.activeColorTexture.IsValid()
+                    ? resourceData.activeColorTexture : resourceData.activeDepthTexture);
         }
 
         private void SetupShadowMap()

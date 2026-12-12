@@ -1,0 +1,34 @@
+using UnityEngine.Rendering.RenderGraphModule;
+
+namespace UnityEngine.Rendering.Universal
+{
+    // Compiled by the existing URP asmref. Keep 17.7 internal access on this side of the boundary.
+    internal static class TsukuyomiCameraBridge
+    {
+        private sealed class RestoreData
+        {
+            internal UniversalCameraData Camera;
+            internal UniversalGlobalShaderData Globals;
+            internal TextureHandle Target;
+        }
+
+        internal static void Restore(RenderGraph graph, ContextContainer frame, TextureHandle target)
+        {
+            using var builder = graph.AddRasterRenderPass<RestoreData>("Tsukuyomi Restore Camera", out var data);
+            data.Camera = frame.Get<UniversalCameraData>();
+            data.Globals = frame.Get<UniversalGlobalShaderData>();
+            data.Target = target;
+            builder.AllowGlobalStateModification(true);
+            builder.AllowPassCulling(false);
+            builder.SetRenderFunc(static (RestoreData pass, RasterGraphContext context) =>
+            {
+                // UV origin is metadata. The target may be a backbuffer and must never be sampled here.
+                bool flipped = SystemInfo.graphicsUVStartsAtTop && RenderingUtils.IsHandleYFlipped(context, in pass.Target);
+                ScriptableRenderer.SetupCameraProperties(context, pass.Camera, flipped);
+                // URP finalizes this uploader in OnEndRenderGraphFrame. The interface overload resets 3D as well.
+                var uploader = (GlobalShaderVariablesUploader)pass.Globals.Get();
+                uploader.PushDefaultToGlobal(context.cmd, GlobalShaderVariablesGroup.Base);
+            });
+        }
+    }
+}

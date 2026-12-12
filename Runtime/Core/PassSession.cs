@@ -38,8 +38,6 @@ namespace Tsukuyomi.Rendering
         private readonly List<Camera> _deadCameras = new();
         private readonly HashSet<string> _reported = new();
         private readonly HashSet<string> _failedThisCamera = new();
-        private ScriptableRenderer _renderer;
-        private Func<bool> _deferred;
         private bool _disposed;
         public IReadOnlyList<string> Errors => _errors;
         public IReadOnlyList<PassPlanNode> Passes => _sorted;
@@ -286,17 +284,12 @@ namespace Tsukuyomi.Rendering
             PruneCameras();
             var camera = data.cameraData.camera;
             if (camera) { _cameras.Add(camera); _pendingCameras.Add(camera); }
-            if (!ReferenceEquals(renderer, _renderer))
-            {
-                _renderer = renderer;
-                var property = renderer.GetType().GetProperty("usesDeferredLighting", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                _deferred = property?.PropertyType == typeof(bool)
-                    ? (Func<bool>)Delegate.CreateDelegate(typeof(Func<bool>), renderer, property.GetGetMethod(true)) : null;
-            }
+            var mode = data.frameData.Get<UniversalRenderingData>().renderingMode;
             var requirements = data.frameData.GetOrCreate<ResourceRequirements>(); requirements.Begin(camera);
             _failedThisCamera.Clear();
             var frame = new FrameContext(data.frameData);
-            var context = new PassCameraContext(this, renderer, frame, _deferred?.Invoke() ?? false, requirements);
+            var context = new PassCameraContext(this, renderer, frame,
+                mode is RenderingMode.Deferred or RenderingMode.DeferredPlus, requirements);
             foreach (var owner in _prepareOrder) PrepareOwner(owner, context, ref data);
             foreach (var service in _servicePrepareOrder) PrepareOwner(service, context, ref data);
             bool stagesChanged = false;

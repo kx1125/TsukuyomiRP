@@ -3,6 +3,13 @@ namespace UnityEngine.Rendering.Universal
     internal static class TsukuyomiUpscalingBridge
     {
         internal static bool Temporal(UniversalCameraData camera) => camera.IsTemporalAAEnabled();
+        // URP has already copied and decremented the camera component's reset counter.
+        // The post-process pass consumes this per-invocation copy when it fills UpscalingIO.
+        internal static void ResetCurrentFrame(UniversalCameraData camera)
+        {
+            if (!camera.resetHistory) camera.taaSettings.resetHistoryFrames = 1;
+        }
+
         internal static Vector2 Jitter(UniversalCameraData camera) => camera.subpixelJitter;
         internal static Matrix4x4 Projection(UniversalCameraData camera) => camera.GetProjectionMatrixNoJitter();
         internal static RenderGraphModule.TextureHandle Exposure(UniversalResourceData resources) => resources.exposureMultiplier;

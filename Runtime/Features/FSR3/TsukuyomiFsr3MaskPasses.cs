@@ -146,6 +146,7 @@ namespace Tsukuyomi.Rendering
                     builder.SetRenderAttachmentDepth(resources.activeDepthTexture, AccessFlags.Read);
                 builder.UseRendererList(rendererList);
                 foreach (var list in _lists) builder.UseRendererList(list);
+                if (_lists.Count != 0) builder.AllowGlobalStateModification(true);
                 builder.SetRenderFunc(static (PassData data, RasterGraphContext context) =>
                 {
                     context.cmd.DrawRendererList(data.RendererList);
@@ -154,7 +155,7 @@ namespace Tsukuyomi.Rendering
                         context.cmd.SetViewProjectionMatrices(data.Views[i].View, data.Views[i].Projection);
                         context.cmd.DrawRendererList(data.ViewLists[i]);
                     }
-                    context.cmd.SetViewProjectionMatrices(data.CameraView, data.CameraProjection);
+                    if (data.ViewLists.Count != 0) context.cmd.SetViewProjectionMatrices(data.CameraView, data.CameraProjection);
                 });
             }
 

@@ -1,6 +1,6 @@
 # Tsukuyomi Profile Pass 开发指南
 
-适用于 `unity-6.7` 分支，Unity 6000.7、URP/Core 17.7。旧超分宏保持关闭。有关 FSR3 和 DLSS 的旧说明仅用于识别已有配置，原生超分迁移另行验收。
+适用于 `unity-6.7` 分支，Unity 6000.7、URP/Core 17.7。旧超分宏保持关闭。相机状态、曝光和遮罩的使用方式见[原生超分开发说明](NativeUpscaling.md)。
 
 ## 配置和使用
 
@@ -150,7 +150,7 @@ Depth、Normals、Motion 最早在 `AfterRenderingPrePasses` 使用。URP 会提
 
 Pass自己声明 Shader、ComputeShader、Material 或资源 ScriptableObject 引用；新增效果不向 `TsukuyomiRenderPipelineResources` 加字段。迁移的内置Pass可以继续使用既有资源资产。不要修改资产材质；创建实例并由运行时 Dispose。
 
-`context.Frame.Resources` 已按 Feature、节点、相机隔离，可用于 `GetOrCreateHistoryTexture`、`GetOrCreateBuffer`。共享辅助服务有独立资源作用域。删除、关闭或切换 Profile 后，旧 Session 在渲染上下文结束时释放；相机销毁时调用 ReleaseCamera 并释放对应资源。原生 RHI/NGX 后端仍使用其延迟回收机制。
+`context.Frame.Resources` 已按 Feature、节点、相机隔离，可用于 `GetOrCreateHistoryTexture`、`GetOrCreateBuffer`。共享辅助服务有独立资源作用域。删除、关闭或切换 Profile 后，旧 Session 在渲染上下文结束时释放；相机销毁时调用 ReleaseCamera 并释放对应资源。URP 管理原生超分上下文，可选 NR 扩展负责自身原生资源的延迟回收。
 
 相机结束清理只针对本次已准备、尚未结束的渲染调用，已退役 Session 也会收到对应回调。不能因某个相机曾使用过该 Session，就在其他 Renderer 渲染它时再次恢复全局状态。上下文结束还会回收已销毁相机的资源，并处理没有后续入队的 Profile 变更。`ReleaseCamera`、`Dispose` 应释放自身持有的资源；不要在延迟回收时无条件重置全局 Shader 状态，以免覆盖新实例的状态。
 
@@ -180,7 +180,7 @@ ResourceHub、SSGI、Scene Outline 各自保存 `HistoryContinuity`。第一次�
 - Bloom、Diffusion 和 Tonemapping 各自在 `PrepareRecording` 解析参数，每种节点在一个 Profile 中只允许添加一次。旧 Profile 中有同类重复节点时，运行时使用列表中的第一个，并记录警告。
 - Bloom 和 Diffusion 从同一份场景颜色生成各自的模糊纹理。共享后处理 Pass 在该注入点末尾用一次 Uber 绘制，按 Profile 顺序合成各效果。自定义 Uber 材质通过 `_TsukuyomiPostOrder` 接收顺序。遇到旧材质无法表达的顺序时，最终合成使用包内的 Uber 材质。
 - FSR3 主超分由 URP UpscalerRegistry 管理；Profile 中的 FSR3 Pass只提供辅助 Mask。第一人称绘制信息通过 `IRenderMaskViewProvider` 提供，支持多个有效提供者。
-- DLSS Neural Rendering 由 Profile 节点管理，后端能力和 Volume 决定是否运行。编译通过不能代替 DLSS 实机验证。
+- DLSS Neural Rendering 属于独立 UPM 扩展。安装后由扩展 Profile 节点、设备能力和 Volume 决定是否运行。单独检查原生 DLSS 与 NGX 的实际返回值。
 
 ## 序列化兼容
 

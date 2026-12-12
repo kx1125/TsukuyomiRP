@@ -65,6 +65,7 @@ namespace Tsukuyomi.Rendering
             if (!(self.PreExposure > 0 && self.PreExposure < float.PositiveInfinity &&
                   ratio > 0 && ratio < float.PositiveInfinity))
                 self.ResetHistory = true;
+            if (self.ResetHistory && self.TemporalAA) Bridge.ResetCurrentFrame(data);
             self.HistoryColorScale = self.ResetHistory ? 1 : ratio;
             h.Exposure = self.PreExposure;
             if (self.ResetHistory) self.PreviousPreExposure = self.PreExposure;
@@ -106,6 +107,15 @@ namespace Tsukuyomi.Rendering
             return self;
         }
 
+        internal static void Fallback(ContextContainer frame, string id, string reason)
+        {
+            if (!frame.Contains<TsukuyomiTemporalData>()) return;
+            var self = frame.Get<TsukuyomiTemporalData>();
+            if (self._history == null) return;
+            self._history.Status.CameraId = id;
+            self._history.Status.Reason = reason;
+        }
+
         internal static void Finish(ContextContainer frame)
         {
             var self = Read(frame);
@@ -121,6 +131,9 @@ namespace Tsukuyomi.Rendering
                     status.Reason = !camera.postProcessEnabled ? "Post-processing disabled" :
                         camera.camera.allowDynamicResolution ? "Hardware DRS" :
                         camera.cameraTargetDescriptor.msaaSamples > 1 ? "MSAA" :
+                        camera.renderType == CameraRenderType.Overlay ||
+                        (camera.camera.TryGetComponent<UniversalAdditionalCameraData>(out var extra) &&
+                         extra.cameraStack?.Count > 0) ? "Camera stack" :
                         !self.TemporalAA ? "Camera did not enable temporal AA" : "No temporal upscaling context";
             }
         }

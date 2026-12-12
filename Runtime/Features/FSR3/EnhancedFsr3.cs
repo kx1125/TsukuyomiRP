@@ -92,6 +92,9 @@ namespace Tsukuyomi.Rendering
                 !io.cameraDepth.IsValid() || !io.cameraColor.IsValid()) return;
             if (io.numActiveViews != 1 || io.enableTexArray || !frame.Contains<TsukuyomiFsr3FrameData>())
             {
+                TsukuyomiTemporalData.Fallback(frame, "amd.fsr3", io.numActiveViews != 1 || io.enableTexArray
+                    ? "FSR3 Enhanced requires a single 2D view."
+                    : "No enhanced masks were produced. Check FSR3 Input Masks and the mask options.");
                 base.RecordRenderGraph(graph, frame);
                 return;
             }

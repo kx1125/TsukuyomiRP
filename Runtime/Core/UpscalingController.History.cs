@@ -26,13 +26,13 @@ namespace Tsukuyomi.Rendering
             if (camera)
             {
                 Epochs.GetOrCreateValue(camera).Value = ++s_Next;
-                if (camera.TryGetComponent<UniversalAdditionalCameraData>(out var extra)) extra.resetHistory = true;
+                if (camera.TryGetComponent<UniversalAdditionalCameraData>(out var extra) && !extra.resetHistory) extra.resetHistory = true;
             }
             else if (ReferenceEquals(camera, null))
             {
                 s_All = ++s_Next;
                 foreach (var extra in Object.FindObjectsByType<UniversalAdditionalCameraData>(FindObjectsInactive.Include))
-                    extra.resetHistory = true;
+                    if (!extra.resetHistory) extra.resetHistory = true;
             }
         }
     }

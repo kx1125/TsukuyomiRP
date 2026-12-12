@@ -7,29 +7,11 @@ TsukuyomiRP is an experimental collection of custom rendering features for Unity
 > [!WARNING]
 > This package is under active development. APIs and rendering behavior may change between releases.
 
-## Requirements
+## Unity 6.7 development branch
 
-- Unity 6000.5 with Universal Render Pipeline 17.5, or Unity 6000.6 with Universal Render Pipeline 17.6
-- Keep the URP version matched to the Unity Editor; the package retains 17.5.0 as its minimum dependency.
-- Git and Git LFS for installation from a Git URL. Native plugins and sample assets are stored in Git LFS.
+Use Unity 6000.7.0f1 with URP/Core 17.7.0. Check out `unity-6.7`, fetch Git LFS content and install the checkout's root `package.json` as a local package in Package Manager. This branch is under evaluation. Existing projects should stay on their matching release. No legacy upscaler API or asset migration is provided.
 
-## Installation
-
-In Unity, open **Window > Package Management > Package Manager**, select **Install package from git URL**, and enter:
-
-```text
-https://github.com/kx1125/TsukuyomiRP.git#v0.4.1
-```
-
-You can also add the package directly to your project's `Packages/manifest.json`:
-
-```json
-{
-  "dependencies": {
-    "tsukuyomi.render-pipelines.universal": "https://github.com/kx1125/TsukuyomiRP.git#v0.4.1"
-  }
-}
-```
+The native NVIDIA and AMD built-in modules are optional. Install the corresponding `com.unity.modules.nvidia` or `com.unity.modules.amd` version 1.0.0 in the consumer project and restart the Editor after changing native modules. Do not enable the old `ENABLE_UPSCALER_FRAMEWORK` define.
 
 ## Profile and Graph Editor
 
@@ -78,11 +60,25 @@ SpatialGridRender can run independently with full coverage; its current Mesh bac
 
 See [Scene effect APIs](Documentation~/SceneEffects.md) for coverage, animation, renderer registration, resource cleanup and execution order, and the [feature development guide](Documentation~/FeatureDevelopmentGuide.md) for custom Pass integration.
 
-## DLSS / FSR3
+## Native upscaling
 
-The unified `Tsukuyomi Upscaler` supports switching between DLSS SR / DLAA and FSR3, with optional DLSS 5 Neural Rendering after post processing.
+Use **Upscaling** on the URP asset. The tested PC priority is DLSS 4, FSR4, FSR3, STP, Auto. Add Options for each manually selectable upscaler. Enable camera post-processing, disable MSAA and use a single Game camera for temporal reconstruction. Keep an active Tsukuyomi Feature on the renderer for camera observations.
 
-The Git URL above installs the complete package, including `Plugins` and `ThirdParty/UnityRHI`. Restart Unity after installation so its Windows native plugins preload. Separate `top.kuanmi.*` packages are unnecessary.
+```csharp
+using Tsukuyomi.Rendering;
+
+// On the main thread, once URP is running
+var request = new UpscalingRequest("nvidia.dlss4", UpscalingQuality.Quality);
+if (!UpscalingController.TryApply(request, out var result))
+    UnityEngine.Debug.LogWarning(result.Reason);
+
+// After the next camera render
+var status = UpscalingController.GetStatus(camera);
+```
+
+Query `GetCapabilities()` before presenting quality choices. `UpscalingRequest.Native` renders at 1:1 with the camera's own AA. `RestoreDefaults()` releases overrides and restores the project configuration. See the [native upscaling guide](Documentation~/NativeUpscaling.md) for history, fallbacks and mask ownership.
+
+The core package uses Unity's GPU modules. Dual masks require the separate `tsukuyomi.fsr3.enhanced` selection and **FSR3 Input Masks** node. For experimental display-resolution NR, install the [optional Neural Rendering package](Extensions~/tsukuyomi.render-pipelines.neural-rendering/README.md) separately. Its native plugins are loaded on demand. Keep `Legacy~` outside Unity's import path.
 
 ## Samples
 
@@ -100,4 +96,4 @@ The sample render pipeline asset references its included renderer and Tsukuyomi 
 
 This project is licensed under the [MIT License](LICENSE.md).
 
-Bundled native libraries and third-party code retain their respective licenses; see the [third-party notices](ThirdParty/UnityRHI/ThirdPartyNotices.md).
+Bundled native libraries and third-party code retain their respective licenses. Review the [third-party notices](Extensions~/tsukuyomi.render-pipelines.neural-rendering/ThirdParty/UnityRHI/ThirdPartyNotices.md) before distribution.

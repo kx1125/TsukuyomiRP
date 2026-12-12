@@ -53,6 +53,7 @@ playground.xcworkspace
 !/Documentation~/Images/
 !/Documentation~/Images/**
 !/Documentation~/FeatureDevelopmentGuide.md
+!/Documentation~/NativeUpscaling.md
 !/Documentation~/SceneEffects.md
 
 # Unity generated directories

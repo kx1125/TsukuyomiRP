@@ -118,7 +118,7 @@ namespace Tsukuyomi.Rendering
             {
                 var owner = _owners.Find(o => o.Id == builder.Owner) ?? _serviceOrder.Find(o => o.Id == builder.Owner);
                 if (!owner.RecordingPasses.Contains(pass)) owner.RecordingPasses.Add(pass);
-                item.Bridge = new TsukuyomiBridgePass(pass, builder.Resources);
+                item.Bridge = new TsukuyomiBridgePass(pass, builder.Resources) { OwnerId = builder.Owner };
                 item.Native = item.Bridge;
             }
             _passes.Add(item); return item;
@@ -304,9 +304,14 @@ namespace Tsukuyomi.Rendering
                         pass.Event = stage;
                     }
                     pass.Native.renderPassEvent = pass.Event;
-                    if (!_failedThisCamera.Contains(pass.Owner) && (pass.Active == null || pass.Active()))
-                        pass.Bridge?.CollectResourceRequirements(requirements, context.WithResources(pass.Resources).Frame);
                 }
+                catch (Exception e) { _failedThisCamera.Add(pass.Owner); Report(pass.Id, e.ToString()); }
+            }
+            // Active can depend on the result of ResolveResources. Only preparation can filter requests here.
+            foreach (var pass in _passes)
+            {
+                if (pass.Bridge == null || _failedThisCamera.Contains(pass.Owner)) continue;
+                try { pass.Bridge.CollectResourceRequirements(requirements, context.WithResources(pass.Resources).Frame); }
                 catch (Exception e) { _failedThisCamera.Add(pass.Owner); Report(pass.Id, e.ToString()); }
             }
             foreach (var service in _servicePrepareOrder) ResolveOwnerResources(service, context, ref data);

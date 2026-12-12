@@ -50,10 +50,12 @@ namespace Tsukuyomi.Rendering
             => ReadBuffer(_frameResources.GetBuffer(slot.Name, slot.CustomDesc));
 
         public TextureHandle UseTexture(in TextureSlot slot, AccessFlags access)
-            => UseTexture(PassRecorder.ResolveTexture(_renderGraph, slot, _frameResources), access);
+            => access == AccessFlags.Read ? ReadTexture(slot)
+                : UseTexture(PassRecorder.ResolveTexture(_renderGraph, slot, _frameResources), access);
 
         public BufferHandle UseBuffer(in BufferSlot slot, AccessFlags access)
-            => UseBuffer(PassRecorder.ResolveBuffer(_renderGraph, slot, _frameResources), access);
+            => access == AccessFlags.Read ? ReadBuffer(slot)
+                : UseBuffer(PassRecorder.ResolveBuffer(_renderGraph, slot, _frameResources), access);
 
         public TextureHandle ColorAttachment(TextureHandle handle, int index = 0, AccessFlags access = AccessFlags.Write)
             => PassRecorder.ColorAttachment((IRasterRenderGraphBuilder)_builder, handle, index, access);

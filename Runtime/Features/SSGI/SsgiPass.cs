@@ -283,7 +283,7 @@ namespace Tsukuyomi.Rendering
 
         public override void CollectResourceRequirements(in FrameContext frame, in ResourceRequirementCollector requirements)
         {
-            if (!frame.CameraData.isPreviewCamera && frame.CameraData.historyManager != null)
+            if (_prepared && IsActive(frame) && !frame.CameraData.isPreviewCamera && frame.CameraData.historyManager != null)
                 requirements.RequireDepthPyramid();
         }
 

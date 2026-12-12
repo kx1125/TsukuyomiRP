@@ -24,7 +24,7 @@ namespace Tsukuyomi.Rendering
         int Count { get; }
         ResourceRequirementStatus GetStatus(RenderPassBase consumer);
         void Complete();
-        void ReportFailures();
+        void ReportFailures(Camera camera);
         void Clear();
     }
 
@@ -32,7 +32,7 @@ namespace Tsukuyomi.Rendering
     public sealed class ResourceRequestSet<T> : IResourceRequestSet where T : struct
     {
         private readonly List<ResourceRequest<T>> _entries = new();
-        private int _reportedFailures;
+        private readonly HashSet<(string, ResourceRequirementStatus)> _reportedFailures = new();
         public int Count => _entries.Count;
         public ResourceRequest<T> this[int index] => _entries[index];
         internal void Add(RenderPassBase consumer, RenderPassEvent stage, in T request)
@@ -59,16 +59,14 @@ namespace Tsukuyomi.Rendering
                 if (_entries[i].Status == ResourceRequirementStatus.Pending)
                     SetStatus(i, ResourceRequirementStatus.MissingProducer);
         }
-        void IResourceRequestSet.ReportFailures()
+        void IResourceRequestSet.ReportFailures(Camera camera)
         {
-#if UNITY_EDITOR || DEVELOPMENT_BUILD
+#if UNITY_EDITOR || UNITY_ENABLE_CHECKS
             foreach (var entry in _entries)
             {
                 if (entry.Status <= ResourceRequirementStatus.Ready) continue;
-                int bit = 1 << (int)entry.Status;
-                if ((_reportedFailures & bit) != 0) continue;
-                _reportedFailures |= bit;
-                Debug.LogWarning($"Tsukuyomi resource {typeof(T).Name}: {entry.Status} for '{entry.Consumer.Name}'. The consumer will be skipped.");
+                if (!_reportedFailures.Add((entry.Consumer.NodeId, entry.Status))) continue;
+                Debug.LogWarning($"Tsukuyomi resource {typeof(T).Name}: {entry.Status} for '{entry.Consumer.Name}' ({entry.Consumer.NodeId}) at {entry.ConsumerEvent} on {(camera ? camera.name : "unknown camera")}. The consumer will be skipped.");
             }
 #endif
         }
@@ -117,7 +115,7 @@ namespace Tsukuyomi.Rendering
 
         public void Collect(RenderPassBase pass, RenderPassEvent consumerEvent, in FrameContext frame)
         {
-            if (pass == null || !pass.IsActive(frame)) return;
+            if (pass == null || !pass.Enabled) return;
             pass.CollectResourceRequirements(frame, new ResourceRequirementCollector(this, pass, consumerEvent));
         }
 
@@ -144,7 +142,7 @@ namespace Tsukuyomi.Rendering
 
         internal void ReportFailures()
         {
-            foreach (var set in _requests.Values) set.ReportFailures();
+            foreach (var set in _requests.Values) set.ReportFailures(Camera);
         }
 
         public override void Reset()

@@ -13,6 +13,7 @@ namespace Tsukuyomi.Rendering
         private readonly System.Collections.Generic.List<TextureSlot> _textureSlots = new();
         private readonly RenderPassBase _pass;
         private readonly ResourceHub _resourceHub;
+        internal string OwnerId { get; set; }
 
         public TsukuyomiBridgePass(RenderPassBase pass, ResourceHub resourceHub)
         {
@@ -49,6 +50,7 @@ namespace Tsukuyomi.Rendering
             var frameContext = new FrameContext(frameData, cameraResources);
             var resourceData = frameData.Get<UniversalResourceData>();
             var registry = frameData.GetOrCreate<TsukuyomiFrameResourceRegistry>();
+            registry.BeginPass(cameraData.camera, OwnerId ?? _pass.NodeId, renderPassEvent);
             var frameResources = registry.GetFrameResources(resourceData);
             TextureHandle originalColor = frameResources.ActiveColor;
 

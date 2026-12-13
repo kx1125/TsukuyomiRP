@@ -1,7 +1,7 @@
 #ifndef GLASS_INPUT_INCLUDED
 #define GLASS_INPUT_INCLUDED
 
-#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/SurfaceInput.hlsl"
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Material/TsukuyomiSurfaceInput.hlsl"
 
 CBUFFER_START(UnityPerMaterial)
 float4 _BaseMap_ST;
@@ -35,7 +35,7 @@ inline void InitializeGlassSurfaceData(
     out half3 transmissionTint,
     out half transmissionOpacity)
 {
-    half4 albedoAlpha = SampleAlbedoAlpha(uv, TEXTURE2D_ARGS(_BaseMap, sampler_BaseMap));
+    half4 albedoAlpha = SampleBaseMap(uv);
     transmissionTint = albedoAlpha.rgb * _BaseColor.rgb;
     transmissionOpacity = saturate(albedoAlpha.a * _BaseColor.a);
 
@@ -45,7 +45,7 @@ inline void InitializeGlassSurfaceData(
     surfaceData.metallic = 0.0h;
     surfaceData.specular = half3(0.0h, 0.0h, 0.0h);
     surfaceData.smoothness = saturate(1.0h - _Roughness);
-    surfaceData.normalTS = SampleNormal(uv, TEXTURE2D_ARGS(_BumpMap, sampler_BumpMap), _BumpScale);
+    surfaceData.normalTS = TsukuyomiSampleNormal(uv, TEXTURE2D_ARGS(_BumpMap, sampler_BumpMap), _BumpScale);
     surfaceData.occlusion = 1.0h;
     surfaceData.emission = half3(0.0h, 0.0h, 0.0h);
     surfaceData.clearCoatMask = _ClearCoatMask;

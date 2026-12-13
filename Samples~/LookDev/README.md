@@ -2,7 +2,7 @@
 
 This subway look-development scene demonstrates TsukuyomiRP lighting, shadows, ambient occlusion, bloom, tonemapping, volumetric lighting, and planar reflection support.
 
-The Unity 6.7 sample ships with core package `0.1.0` from Git tag `6.7/v0.1.0`. It has no dependency on the optional Neural Rendering extension. The extension supplies its own sample profile. Keep Git LFS installed so the sample meshes and textures are available.
+The Unity 6.7 sample ships with core package `0.1.1` from Git tag `6.7/v0.1.1`. It has no dependency on the optional Neural Rendering extension. The extension supplies its own sample profile. Keep Git LFS installed so the sample meshes and textures are available.
 
 ## Setup
 

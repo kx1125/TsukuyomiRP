@@ -56,7 +56,7 @@ void TsukuyomiPBRDepthNormalsFragment(
     UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
 
 #if defined(_ALPHATEST_ON)
-    Alpha(SampleAlbedoAlpha(input.uv, TEXTURE2D_ARGS(_BaseMap, sampler_BaseMap)).a, _BaseColor, _Cutoff);
+    TsukuyomiAlpha(SampleBaseMap(input.uv).a, _BaseColor, _Cutoff);
 #endif
 
 #if defined(LOD_FADE_CROSSFADE)
@@ -66,7 +66,7 @@ void TsukuyomiPBRDepthNormalsFragment(
 #if defined(_NORMALMAP)
     float tangentSign = input.tangentWS.w;
     float3 bitangent = tangentSign * cross(input.normalWS.xyz, input.tangentWS.xyz);
-    half3 normalTS = SampleNormal(input.uv, TEXTURE2D_ARGS(_BumpMap, sampler_BumpMap), _BumpScale);
+    half3 normalTS = TsukuyomiSampleNormal(input.uv, TEXTURE2D_ARGS(_BumpMap, sampler_BumpMap), _BumpScale);
     float3 normalWS = TransformTangentToWorld(normalTS, half3x3(input.tangentWS.xyz, bitangent.xyz, input.normalWS.xyz));
 #else
     float3 normalWS = input.normalWS;

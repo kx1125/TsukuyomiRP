@@ -6,16 +6,16 @@ TsukuyomiRP adds profile-driven RenderGraph passes, stylized lighting, shadows a
 
 | Release | Editor | Render pipeline | Tested configuration |
 | --- | --- | --- | --- |
-| [6.7/v0.1.0](CHANGELOG.md) | Unity 6000.7.0f1 | URP and Core 17.7.0 | Windows Editor, D3D12, Forward+, RTX 4090 |
+| [6.7/v0.1.1](CHANGELOG.md) | Unity 6000.7.0f1 | URP and Core 17.7.0 | Windows Editor, D3D12, Forward+, RTX 4090 |
 
-The `6.7` branch starts a separate version series at package version `0.1.0`. Use the full Git tag `6.7/v0.1.0`. The unprefixed `v0.1.0` belongs to the older series. Existing projects should keep their matching release. The Unity 6.7 API requires new upscaling settings and provides no automatic migration of older assets.
+The `6.7` branch starts a separate version series at package version `0.1.0`. Use the full Git tag `6.7/v0.1.1`. The unprefixed `v0.1.0` belongs to the older series. Existing projects should keep their matching release. The Unity 6.7 API requires new upscaling settings and provides no automatic migration of older assets.
 
 ## Install
 
 Install Git and Git LFS before opening Unity. In **Window > Package Management > Package Manager**, select **Install package from git URL** and paste the following URL.
 
 ```text
-https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.1.0
+https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.1.1
 ```
 
 For a version-controlled project, merge this dependency into `Packages/manifest.json` and keep the other entries.
@@ -23,7 +23,7 @@ For a version-controlled project, merge this dependency into `Packages/manifest.
 ```json
 {
   "dependencies": {
-    "tsukuyomi.render-pipelines.universal": "https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.1.0"
+    "tsukuyomi.render-pipelines.universal": "https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.1.1"
   }
 }
 ```
@@ -36,7 +36,9 @@ To follow ongoing development, use `#6.7` as the Git revision. For a local check
 2. Create a **Pipeline Profile** from the Assets menu. Add **Tsukuyomi Feature** to the Universal Renderer Data used by your camera, then assign the profile.
 3. Open **Graph Editor** in the profile Inspector, add a pass and click **Save & Apply**. Enable camera post-processing for effects that require it.
 
-The core works without vendor modules. For DLSS 4 or FSR3/FSR4, add `com.unity.modules.nvidia` or `com.unity.modules.amd` version `1.0.0` to the project and restart the Editor. Leave the legacy `ENABLE_UPSCALER_FRAMEWORK` define disabled. See [native upscaling](#native-upscaling) for backend selection.
+The core works without vendor modules. For DLSS 4 or FSR3/FSR4, add `com.unity.modules.nvidia` or `com.unity.modules.amd` version `1.0.0` to the project and restart the Editor. Remove the obsolete `ENABLE_UPSCALER_FRAMEWORK` symbol from Player Settings. The core now ignores it. See [native upscaling](#native-upscaling) for backend selection.
+
+For a core-only project, omit `NeuralRenderingPass` from the profile. An unresolved pass prevents the entire profile from loading. If you need Neural Rendering, install the optional extension and add its node to a new profile.
 
 ## Profile and Graph Editor
 
@@ -107,7 +109,7 @@ The core package uses Unity's GPU modules. Dual masks require the separate `tsuk
 
 ## Validation and known issues
 
-- The Unity 6.7 Editor suites passed 58 tests. The FSR4 quality test was skipped because the test device reports no FSR4 support. All 212 targeted D3D shader compilation checks passed.
+- Unity 6000.7.0f1 on D3D12 passed 62 EditMode and 7 PlayMode tests. The FSR4 quality test was skipped because the test device reports no FSR4 support. All 664 targeted shader compilation checks passed, including alpha-tested shadow, depth and motion vector passes with GPU instancing.
 - With both GPU modules installed, the test camera selected DLSS 4. With only AMD it selected FSR3. With neither module it selected STP. Always check capabilities on the target device.
 - Rapid FSR3 switching at 1280×720 caused a D3D12 device removal in an early Editor test. The 1080p tests waited for GPU readback between changes. The original failure remains unresolved.
 - Neural Rendering is an optional preview. Its 4K frame times require further investigation. Player builds and full LookDev integration remain unverified.

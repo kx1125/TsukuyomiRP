@@ -1,4 +1,4 @@
-#if (ENABLE_AMD && ENABLE_AMD_MODULE) || ENABLE_UPSCALER_FRAMEWORK
+#if ENABLE_AMD && ENABLE_AMD_MODULE
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
@@ -27,25 +27,12 @@ namespace Tsukuyomi.Rendering
     {
         public static bool IsEnabled(UniversalCameraData cameraData, bool requireManual = false)
         {
-#if ENABLE_AMD && ENABLE_AMD_MODULE
             if (cameraData?.camera == null || cameraData.cameraType != CameraType.Game ||
                 cameraData.camera.stereoEnabled || !TsukuyomiUpscalingBridge.Temporal(cameraData) ||
                 TsukuyomiUpscalingBridge.Resolve(cameraData) != EnhancedFsr3Options.Id) return false;
             var api = TsukuyomiUpscalingBridge.Find(EnhancedFsr3Options.Id);
             return TsukuyomiUpscalingBridge.Options(api) is EnhancedFsr3Options options &&
                 (requireManual ? options.manualMasks : options.autoReactive || options.manualMasks);
-#else
-            TsukuyomiFsr3Settings settings = TsukuyomiUpscaling.ActiveFsr3Settings;
-            if (settings == null || !settings.Enabled || settings.ReactiveMaskMode == TsukuyomiFsr3ReactiveMaskMode.Disabled)
-                return false;
-            if (TsukuyomiUpscaling.Active == null || TsukuyomiUpscaling.Active.ActualBackend != UpscalerBackend.FSR3)
-                return false;
-            if (requireManual && settings.ReactiveMaskMode != TsukuyomiFsr3ReactiveMaskMode.AutoAndManual)
-                return false;
-            if (cameraData == null || cameraData.camera == null || cameraData.cameraType != CameraType.Game)
-                return false;
-            return TsukuyomiUpscaling.IsSupportedCamera(cameraData.camera, out _);
-#endif
         }
     }
 

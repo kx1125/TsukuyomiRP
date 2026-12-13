@@ -1,7 +1,7 @@
 #ifndef TSUKUYOMI_PBR_INPUT_INCLUDED
 #define TSUKUYOMI_PBR_INPUT_INCLUDED
 
-#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/SurfaceInput.hlsl"
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Material/TsukuyomiSurfaceInput.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/Shaders/Utils/SurfaceType.hlsl"
 
 // Keep the material constant buffer stable across variants for SRP Batcher.
@@ -137,16 +137,16 @@ TsukuyomiPBRMaskData SampleTsukuyomiPBRMask(float2 uv)
 
 inline void InitializeTsukuyomiPBRSurfaceData(float2 uv, out SurfaceData outSurfaceData)
 {
-    half4 albedoAlpha = SampleAlbedoAlpha(uv, TEXTURE2D_ARGS(_BaseMap, sampler_BaseMap));
+    half4 albedoAlpha = SampleBaseMap(uv);
     TsukuyomiPBRMaskData maskData = SampleTsukuyomiPBRMask(uv);
 
-    outSurfaceData.alpha = Alpha(albedoAlpha.a, _BaseColor, _Cutoff);
+    outSurfaceData.alpha = TsukuyomiAlpha(albedoAlpha.a, _BaseColor, _Cutoff);
     outSurfaceData.albedo = albedoAlpha.rgb * _BaseColor.rgb;
     outSurfaceData.albedo = AlphaModulate(outSurfaceData.albedo, outSurfaceData.alpha);
     outSurfaceData.metallic = maskData.metallic;
     outSurfaceData.specular = half3(0.0h, 0.0h, 0.0h);
     outSurfaceData.smoothness = saturate(1.0h - maskData.roughness);
-    outSurfaceData.normalTS = SampleNormal(uv, TEXTURE2D_ARGS(_BumpMap, sampler_BumpMap), _BumpScale);
+    outSurfaceData.normalTS = TsukuyomiSampleNormal(uv, TEXTURE2D_ARGS(_BumpMap, sampler_BumpMap), _BumpScale);
     outSurfaceData.occlusion = maskData.occlusion;
 
     outSurfaceData.emission = _EmissionColor.rgb * maskData.emissionMask;

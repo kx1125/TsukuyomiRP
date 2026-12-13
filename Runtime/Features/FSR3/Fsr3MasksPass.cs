@@ -11,7 +11,7 @@ namespace Tsukuyomi.Rendering
     {
         public Fsr3MasksPass() => InjectionPoint = InjectionPoint.BeforePostProcess;
         public override string Name => "FSR3 Input Masks";
-#if (ENABLE_AMD && ENABLE_AMD_MODULE) || ENABLE_UPSCALER_FRAMEWORK
+#if ENABLE_AMD && ENABLE_AMD_MODULE
         [NonSerialized] private TsukuyomiFsr3OpaqueOnlyCapturePass _capture;
         [NonSerialized] private TsukuyomiFsr3ManualMaskPass _masks;
         [NonSerialized] private readonly List<IRenderMaskViewProvider> _providers = new();

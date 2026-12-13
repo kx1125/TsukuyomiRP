@@ -239,7 +239,7 @@ half4 TsukuyomiSpecularPBRMaskFragment(TsukuyomiSpecularPBRVaryings input) : SV_
     clip(-1);
     return 0;
 #else
-    Alpha(SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, input.uv).a, _BaseColor, _Cutoff);
+    TsukuyomiAlpha(SampleBaseMap(input.uv).a, _BaseColor, _Cutoff);
 #if defined(LOD_FADE_CROSSFADE)
     LODFadeCrossFade(input.positionCS);
 #endif

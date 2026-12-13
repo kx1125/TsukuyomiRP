@@ -2,6 +2,21 @@
 
 The `6.7` branch uses tags of the form `6.7/vX.Y.Z`. The package version contains only `X.Y.Z`. The earlier releases on `main` keep their original tags.
 
+## [0.1.1] - 2026-12-13
+
+Install with `https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.1.1`.
+
+### Fixed
+
+- Removed obsolete upscaler API calls from Scene Outline and FSR3 masks. The old `ENABLE_UPSCALER_FRAMEWORK` symbol no longer selects a broken code path. Enhanced masks still require the AMD module.
+- Scene Outline now uses the camera's resolved backend, jitter and history revision from the native temporal path.
+- Supplied `SampleBaseMap` for URP 17.7 alpha-tested ShadowCaster, DepthOnly and MotionVectors passes. Shared material bindings replace deprecated SurfaceInput and motion vector includes.
+- Initialized the OpenPBR environment radiance accumulator on all paths, preserving the single-sample and four-sample reflection modes.
+
+### Project setup
+
+Remove the old scripting symbol. Core-only profiles must omit the old Neural Rendering node. Unresolved managed references prevent a profile from being applied.
+
 ## [0.1.0] - 2026-12-13
 
 First Unity 6.7 release. Install with `https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.1.0`. This series starts from the rendering features in `main` at `v0.4.1`.

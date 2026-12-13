@@ -37,7 +37,7 @@ TsukuyomiFsr3MaskOutput TsukuyomiFsr3MaskFragment(TsukuyomiFsr3MaskVaryings inpu
 {
     UNITY_SETUP_INSTANCE_ID(input);
     UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
-    half alpha = saturate(SampleAlbedoAlpha(input.uv, TEXTURE2D_ARGS(_BaseMap, sampler_BaseMap)).a * _BaseColor.a);
+    half alpha = saturate(SampleBaseMap(input.uv).a * _BaseColor.a);
 #if defined(_ALPHATEST_ON)
     clip(alpha - _Cutoff);
 #endif

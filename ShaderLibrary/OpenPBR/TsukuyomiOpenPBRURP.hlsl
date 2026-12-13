@@ -51,30 +51,38 @@ float3 TsuOPBRURPRadiance(float3 R, float r, InputData inputData, float3 geometr
 
 float3 TsuOPBRURPBaseEnvironment(TsukuyomiOpenPBRPrepared p, InputData i, float horizon, bool high)
 {
-    float3 R = reflect(-p.geometry.viewDirectionWS, p.geometry.normalWS);
+    float3 N = p.geometry.normalWS;
     float r = p.baseSpecular.roughness;
-    if (p.material.anisotropy <= 0.0001)
-        return TsuOPBRURPRadiance(R, r, i, p.geometry.geometricNormalWS, horizon);
-    // A broad major-axis lobe is represented by a bent normal in Balanced.
-    float3 anisoNormal = TsuOPBRNormalize(cross(p.baseSpecular.B,
-        cross(p.geometry.viewDirectionWS, p.baseSpecular.B)), p.geometry.normalWS);
-    float3 bentNormal = TsuOPBRNormalize(lerp(p.geometry.normalWS, anisoNormal,
-        p.material.anisotropy * r), p.geometry.normalWS);
-    R = reflect(-p.geometry.viewDirectionWS, bentNormal);
-    if (!high) return TsuOPBRURPRadiance(R, r, i, p.geometry.geometricNormalWS, horizon);
-    // Deterministic four-tap major-axis quadrature of prefiltered radiance.
-    // This is a realtime approximation, not unbiased environment integration.
-    float3 axis = TsuOPBRNormalize(p.baseSpecular.T - R * dot(R, p.baseSpecular.T), p.baseSpecular.B);
-    float spread = p.material.anisotropy * r * 0.75;
-    float minorRoughness = sqrt(p.baseSpecular.alpha.y);
-    float3 sum = 0;
-    [unroll] for (int k = 0; k < 4; ++k)
+    bool anisotropic = p.material.anisotropy > 0.0001;
+    if (anisotropic)
     {
-        float offset = (float(k) - 1.5) / 1.5;
-        float3 direction = TsuOPBRNormalize(R + axis * offset * spread, R);
-        sum += TsuOPBRURPRadiance(direction, minorRoughness, i, p.geometry.geometricNormalWS, horizon);
+        // Balanced uses a bent normal to represent the broad major-axis lobe.
+        float3 anisoNormal = TsuOPBRNormalize(cross(p.baseSpecular.B,
+            cross(p.geometry.viewDirectionWS, p.baseSpecular.B)), N);
+        N = TsuOPBRNormalize(lerp(N, anisoNormal, p.material.anisotropy * r), N);
     }
-    return sum * 0.25;
+
+    float3 R = reflect(-p.geometry.viewDirectionWS, N);
+    float3 radiance = 0;
+    if (high && anisotropic)
+    {
+        // Deterministic four-tap major-axis quadrature of prefiltered radiance.
+        float3 axis = TsuOPBRNormalize(p.baseSpecular.T - R * dot(R, p.baseSpecular.T), p.baseSpecular.B);
+        float spread = p.material.anisotropy * r * 0.75;
+        float minorRoughness = sqrt(p.baseSpecular.alpha.y);
+        [unroll] for (int k = 0; k < 4; ++k)
+        {
+            float offset = (float(k) - 1.5) / 1.5;
+            float3 direction = TsuOPBRNormalize(R + axis * offset * spread, R);
+            radiance += TsuOPBRURPRadiance(direction, minorRoughness, i, p.geometry.geometricNormalWS, horizon);
+        }
+        radiance *= 0.25;
+    }
+    else
+    {
+        radiance = TsuOPBRURPRadiance(R, r, i, p.geometry.geometricNormalWS, horizon);
+    }
+    return radiance;
 }
 
 float3 TsuOPBRURPFuzzEnvironment(TsukuyomiOpenPBRPrepared p, InputData i, float horizon, bool high)

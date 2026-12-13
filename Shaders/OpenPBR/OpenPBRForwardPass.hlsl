@@ -232,7 +232,7 @@ void TsukuyomiPBRForwardFragment(
     g.viewDirectionWS = inputData.viewDirectionWS;
     float3 tangent, bitangent;
     TsuOPBRBasis(g.geometricNormalWS, g.tangentWS, g.tangentSign, tangent, bitangent);
-    half3 coatTS = SampleNormal(input.uv, TEXTURE2D_ARGS(_OpenPBRCoatNormalMap, sampler_OpenPBRCoatNormalMap), _OpenPBRCoatNormalScale);
+    half3 coatTS = TsukuyomiSampleNormal(input.uv, TEXTURE2D_ARGS(_OpenPBRCoatNormalMap, sampler_OpenPBRCoatNormalMap), _OpenPBRCoatNormalScale);
     g.coatNormalWS = NormalizeNormalPerPixel(tangent * coatTS.x + bitangent * coatTS.y + g.geometricNormalWS * coatTS.z);
     TsukuyomiOpenPBRPrepared p = TsukuyomiOpenPBRPrepare(m, g);
     TsukuyomiOpenPBRLightingOptions options = TsukuyomiOpenPBRDefaultLightingOptions();

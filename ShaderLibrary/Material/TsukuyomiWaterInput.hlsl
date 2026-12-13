@@ -1,7 +1,7 @@
 #ifndef TSUKUYOMI_WATER_INPUT_INCLUDED
 #define TSUKUYOMI_WATER_INPUT_INCLUDED
 
-#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/SurfaceInput.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 
 CBUFFER_START(UnityPerMaterial)
 half4 _WaterColor;

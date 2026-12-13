@@ -1,6 +1,6 @@
 #ifndef TSUKUYOMI_SPECULAR_PBR_INPUT_INCLUDED
 #define TSUKUYOMI_SPECULAR_PBR_INPUT_INCLUDED
-#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/SurfaceInput.hlsl"
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Material/TsukuyomiSurfaceInput.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/Shaders/Utils/SurfaceType.hlsl"
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Material/TsukuyomiSpecularPBRMath.hlsl"
 
@@ -144,9 +144,9 @@ half3 SampleSpecularPBRNormal(float2 uv)
 void InitializeTsukuyomiSpecularPBRSurfaceData(float2 uv, out SurfaceData s)
 {
     s = (SurfaceData)0;
-    half4 base = SampleAlbedoAlpha(uv, TEXTURE2D_ARGS(_BaseMap, sampler_BaseMap));
+    half4 base = SampleBaseMap(uv);
     half4 mask = SampleSpecularPBRMask(uv);
-    s.alpha = Alpha(base.a, _BaseColor, _Cutoff);
+    s.alpha = TsukuyomiAlpha(base.a, _BaseColor, _Cutoff);
     s.albedo = base.rgb * _BaseColor.rgb;
     s.metallic = saturate(mask.b * _Metallic);
     s.specular = saturate(mask.r).xxx;

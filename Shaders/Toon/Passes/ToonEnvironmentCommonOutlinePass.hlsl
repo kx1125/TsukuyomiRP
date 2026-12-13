@@ -82,7 +82,7 @@ half4 ToonOutlineFragment(ToonOutlineVaryings input) : SV_Target
     if (input.distanceToFadeEnd <= 0.0)
         discard;
 #if defined(_ALPHATEST_ON)
-    Alpha(SampleAlbedoAlpha(input.uv, TEXTURE2D_ARGS(_BaseMap, sampler_BaseMap)).a, _BaseColor, _Cutoff);
+    TsukuyomiAlpha(SampleBaseMap(input.uv).a, _BaseColor, _Cutoff);
 #endif
 #if defined(LOD_FADE_CROSSFADE)
     LODFadeCrossFade(input.positionCS);

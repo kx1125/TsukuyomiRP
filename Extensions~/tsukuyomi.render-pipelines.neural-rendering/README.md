@@ -1,6 +1,6 @@
 # Tsukuyomi Neural Rendering
 
-This optional package adds a display-resolution **DLSS Neural Rendering** pass after native DLSS and post-processing. The extension stays at `0.1.0-preview.1` and requires TsukuyomiRP `0.1.0` from Git tag `6.7/v0.1.0`.
+This optional package adds a display-resolution **DLSS Neural Rendering** pass after native DLSS and post-processing. The extension stays at `0.1.0-preview.1` and requires TsukuyomiRP `0.1.0` or later from the `6.7` series. The current core tag is `6.7/v0.1.1`.
 
 ## Install and verify
 

@@ -1,7 +1,7 @@
 #ifndef CHARACTER_HAIR_INPUT_INCLUDED
 #define CHARACTER_HAIR_INPUT_INCLUDED
 
-#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/SurfaceInput.hlsl"
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Material/TsukuyomiSurfaceInput.hlsl"
 
 CBUFFER_START(UnityPerMaterial)
 float4 _BaseMap_ST;
@@ -68,7 +68,7 @@ struct CharacterHairInputData
 
 void InitializeCharacterHairSurfaceData(float2 uv, out CharacterHairSurfaceData outData)
 {
-    half4 albedoAlpha = SampleAlbedoAlpha(uv, TEXTURE2D_ARGS(_BaseMap, sampler_BaseMap));
+    half4 albedoAlpha = SampleBaseMap(uv);
     half4 metallicGloss = SAMPLE_TEXTURE2D(_MetallicGlossMap, sampler_MetallicGlossMap, uv);
     half stroke = SAMPLE_TEXTURE2D(
         _StrokeMap,

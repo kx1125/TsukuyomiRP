@@ -56,7 +56,7 @@ void TsukuyomiSpecularPBRDepthNormalsFragment(
     UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
 
 #if defined(_ALPHATEST_ON)
-    Alpha(SampleAlbedoAlpha(input.uv, TEXTURE2D_ARGS(_BaseMap, sampler_BaseMap)).a, _BaseColor, _Cutoff);
+    TsukuyomiAlpha(SampleBaseMap(input.uv).a, _BaseColor, _Cutoff);
 #endif
 
 #if defined(LOD_FADE_CROSSFADE)

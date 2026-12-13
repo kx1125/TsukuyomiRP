@@ -1,7 +1,8 @@
 #ifndef TSUKUYOMI_CHARACTER_FACE_INPUT_INCLUDED
 #define TSUKUYOMI_CHARACTER_FACE_INPUT_INCLUDED
 
-#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/SurfaceInput.hlsl"
+#define sampler_BaseMap sampler_LinearRepeat
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Material/TsukuyomiSurfaceInput.hlsl"
 
 // One layout for Forward, depth, shadows, Meta, motion vectors and FSR3.
 CBUFFER_START(UnityPerMaterial)
@@ -33,7 +34,6 @@ CBUFFER_END
 
 // Internal URP pass integration, not legacy ShaderLab property aliases.
 #define _Cutoff _AlphaClipThreshold
-#define sampler_BaseMap sampler_LinearRepeat
 
 TEXTURE2D(_SDFMask);
 TEXTURE2D(_SDFLightmap);
@@ -78,7 +78,7 @@ TsukuyomiFaceSurface TsukuyomiFaceSampleSurface(float2 uv)
 {
     TsukuyomiFaceSurface surface = (TsukuyomiFaceSurface)0;
     float4 baseSample = SAMPLE_TEXTURE2D(_BaseMap, sampler_LinearRepeat, uv);
-    surface.alpha = Alpha(baseSample.a, _BaseColor, _AlphaClipThreshold);
+    surface.alpha = TsukuyomiAlpha(baseSample.a, _BaseColor, _AlphaClipThreshold);
     surface.alphaMask = baseSample.a;
     surface.albedo = baseSample.rgb * _BaseColor.rgb;
 #if defined(_EMOTION_MAP)

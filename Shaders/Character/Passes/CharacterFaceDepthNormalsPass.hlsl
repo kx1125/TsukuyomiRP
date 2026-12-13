@@ -50,7 +50,7 @@ void TsukuyomiFaceDepthNormalsFragment(TsukuyomiFaceDepthVaryings input,
     UNITY_SETUP_INSTANCE_ID(input);
     UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
 #if defined(_ALPHATEST_ON)
-    Alpha(SAMPLE_TEXTURE2D(_BaseMap, sampler_LinearRepeat, input.uv).a, _BaseColor, _AlphaClipThreshold);
+    TsukuyomiAlpha(SampleBaseMap(input.uv).a, _BaseColor, _AlphaClipThreshold);
 #endif
 #if defined(LOD_FADE_CROSSFADE)
     LODFadeCrossFade(input.positionCS);

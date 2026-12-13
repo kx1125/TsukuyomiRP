@@ -1,21 +1,46 @@
 ![TsukuyomiRP](Documentation~/Images/b4b1b4a4-47fb-49ec-9658-2636c1ba4e48.png)
 
-# TsukuyomiRP
+# TsukuyomiRP for Unity 6.7
 
-TsukuyomiRP is an experimental collection of custom rendering features for Unity's Universal Render Pipeline (URP).
+TsukuyomiRP adds profile-driven RenderGraph passes, stylized lighting, shadows and native upscaling controls to Unity's Universal Render Pipeline.
 
-> [!WARNING]
-> This package is under active development. APIs and rendering behavior may change between releases.
+| Release | Editor | Render pipeline | Tested configuration |
+| --- | --- | --- | --- |
+| [6.7/v0.1.0](CHANGELOG.md) | Unity 6000.7.0f1 | URP and Core 17.7.0 | Windows Editor, D3D12, Forward+, RTX 4090 |
 
-## Unity 6.7 development branch
+The `6.7` branch starts a separate version series at package version `0.1.0`. Use the full Git tag `6.7/v0.1.0`. The unprefixed `v0.1.0` belongs to the older series. Existing projects should keep their matching release. The Unity 6.7 API requires new upscaling settings and provides no automatic migration of older assets.
 
-Use Unity 6000.7.0f1 with URP/Core 17.7.0. Check out `unity-6.7`, fetch Git LFS content and install the checkout's root `package.json` as a local package in Package Manager. This branch is under evaluation. Existing projects should stay on their matching release. No legacy upscaler API or asset migration is provided.
+## Install
 
-The native NVIDIA and AMD built-in modules are optional. Install the corresponding `com.unity.modules.nvidia` or `com.unity.modules.amd` version 1.0.0 in the consumer project and restart the Editor after changing native modules. Do not enable the old `ENABLE_UPSCALER_FRAMEWORK` define.
+Install Git and Git LFS before opening Unity. In **Window > Package Management > Package Manager**, select **Install package from git URL** and paste the following URL.
+
+```text
+https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.1.0
+```
+
+For a version-controlled project, merge this dependency into `Packages/manifest.json` and keep the other entries.
+
+```json
+{
+  "dependencies": {
+    "tsukuyomi.render-pipelines.universal": "https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.1.0"
+  }
+}
+```
+
+To follow ongoing development, use `#6.7` as the Git revision. For a local checkout, run `git lfs pull` and install the root `package.json` from disk.
+
+## Set up a renderer
+
+1. Open **Project Settings > Tsukuyomi RP** and select **Use Package Default** to register the bundled render resources.
+2. Create a **Pipeline Profile** from the Assets menu. Add **Tsukuyomi Feature** to the Universal Renderer Data used by your camera, then assign the profile.
+3. Open **Graph Editor** in the profile Inspector, add a pass and click **Save & Apply**. Enable camera post-processing for effects that require it.
+
+The core works without vendor modules. For DLSS 4 or FSR3/FSR4, add `com.unity.modules.nvidia` or `com.unity.modules.amd` version `1.0.0` to the project and restart the Editor. Leave the legacy `ENABLE_UPSCALER_FRAMEWORK` define disabled. See [native upscaling](#native-upscaling) for backend selection.
 
 ## Profile and Graph Editor
 
-New `TsukuyomiPipelineProfile` assets start empty. Open **Graph Editor** from the Profile Inspector, double-click a rendering stage to add a Pass, and click **Save & Apply**. Expand a stage in the Inspector to edit parameters, toggle Passes or drag them into order. The Graph Editor shows that order with numbered nodes and links.
+New `TsukuyomiPipelineProfile` assets start empty. Double-click a rendering stage in Graph Editor to add a pass. Expand a stage in the Inspector to edit parameters, toggle passes or drag them into order. Numbered nodes and links show the saved order.
 
 The Graph Editor refreshes a clean draft when the Profile changes externally. If the draft also has edits, the window keeps them and prompts you to reload before applying.
 
@@ -79,6 +104,13 @@ var status = UpscalingController.GetStatus(camera);
 Query `GetCapabilities()` before presenting quality choices. `UpscalingRequest.Native` renders at 1:1 with the camera's own AA. `RestoreDefaults()` releases overrides and restores the project configuration. See the [native upscaling guide](Documentation~/NativeUpscaling.md) for history, fallbacks and mask ownership.
 
 The core package uses Unity's GPU modules. Dual masks require the separate `tsukuyomi.fsr3.enhanced` selection and **FSR3 Input Masks** node. For experimental display-resolution NR, install the [optional Neural Rendering package](Extensions~/tsukuyomi.render-pipelines.neural-rendering/README.md) separately. Its native plugins are loaded on demand. Keep `Legacy~` outside Unity's import path.
+
+## Validation and known issues
+
+- The Unity 6.7 Editor suites passed 58 tests. The FSR4 quality test was skipped because the test device reports no FSR4 support. All 212 targeted D3D shader compilation checks passed.
+- With both GPU modules installed, the test camera selected DLSS 4. With only AMD it selected FSR3. With neither module it selected STP. Always check capabilities on the target device.
+- Rapid FSR3 switching at 1280×720 caused a D3D12 device removal in an early Editor test. The 1080p tests waited for GPU readback between changes. The original failure remains unresolved.
+- Neural Rendering is an optional preview. Its 4K frame times require further investigation. Player builds and full LookDev integration remain unverified.
 
 ## Samples
 

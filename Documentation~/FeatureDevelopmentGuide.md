@@ -1,6 +1,6 @@
 # Tsukuyomi Profile Pass 开发指南
 
-适用于 `unity-6.7` 分支，Unity 6000.7、URP/Core 17.7。旧超分宏保持关闭。相机状态、曝光和遮罩的使用方式见[原生超分开发说明](NativeUpscaling.md)。
+适用于 `6.7` 分支，首个标签为 `6.7/v0.1.0`，要求 Unity 6000.7 和 URP/Core 17.7。旧超分宏保持关闭。相机状态、曝光和遮罩的使用方式见[原生超分开发说明](NativeUpscaling.md)。
 
 ## 配置和使用
 
@@ -179,7 +179,7 @@ ResourceHub、SSGI、Scene Outline 各自保存 `HistoryContinuity`。第一次�
 - SceneEffectPass 只装配这些节点的共享执行计划。各录制 Pass 独立准备自己的设置和材质；排除 Mask 的消费者状态在所有准备完成后通过 `ResolveResources` 汇总。共享合成 Pass 拥有未单独排程的 Scan 参数控制器，并负责调用其准备和清理；静态相机 API 的名称保持兼容。
 - Bloom、Diffusion 和 Tonemapping 各自在 `PrepareRecording` 解析参数，每种节点在一个 Profile 中只允许添加一次。旧 Profile 中有同类重复节点时，运行时使用列表中的第一个，并记录警告。
 - Bloom 和 Diffusion 从同一份场景颜色生成各自的模糊纹理。共享后处理 Pass 在该注入点末尾用一次 Uber 绘制，按 Profile 顺序合成各效果。自定义 Uber 材质通过 `_TsukuyomiPostOrder` 接收顺序。遇到旧材质无法表达的顺序时，最终合成使用包内的 Uber 材质。
-- FSR3 主超分由 URP UpscalerRegistry 管理；Profile 中的 FSR3 Pass只提供辅助 Mask。第一人称绘制信息通过 `IRenderMaskViewProvider` 提供，支持多个有效提供者。
+- 标准 FSR3 和增强 FSR3 分别在 URP UpscalerRegistry 注册。Profile 中的 FSR3 Input Masks 节点为 `tsukuyomi.fsr3.enhanced` 提供双遮罩。第一人称绘制信息通过 `IRenderMaskViewProvider` 提供，支持多个有效提供者。
 - DLSS Neural Rendering 属于独立 UPM 扩展。安装后由扩展 Profile 节点、设备能力和 Volume 决定是否运行。单独检查原生 DLSS 与 NGX 的实际返回值。
 
 ## 序列化兼容
@@ -190,6 +190,8 @@ ResourceHub、SSGI、Scene Outline 各自保存 `HistoryContinuity`。第一次�
 
 ## 验证
 
-Unity 6.7 回归工具、测试程序集与场景保留在 PackageDev 的 `Assets/TsukuyomiValidation/Phase1/`，验收记录见该项目的 `Docs/TsukuyomiRP-Unity-6.7-Phase1-RenderGraph.md`。使用 Unity Test Framework 运行 `Phase1.EditMode` 和 `Phase1.PlayMode`。计时时关闭 Frame Debugger 与 Render Graph Viewer。Profiler 中的 `Tsukuyomi.AddRenderPasses` 包含 `Tsukuyomi.CollectRequirements`，另看 `Tsukuyomi.Bridge.Record`。同名的 `.GC` 计数器仅统计 Editor 中相应调用线程的托管分配。
+Unity 6.7 回归工具、测试程序集与场景保留在 PackageDev 的 `Assets/TsukuyomiValidation/Phase1/` 和 `Phase2/`。使用 Unity Test Framework 运行对应阶段的 EditMode 和 PlayMode 测试。包内[变更记录](../CHANGELOG.md)汇总了本次验证结果，详细验收记录保留在 PackageDev 的 `Docs/` 目录。
+
+计时时关闭 Frame Debugger 与 Render Graph Viewer。Profiler 中的 `Tsukuyomi.AddRenderPasses` 包含 `Tsukuyomi.CollectRequirements`，另看 `Tsukuyomi.Bridge.Record`。同名的 `.GC` 计数器仅统计 Editor 中相应调用线程的托管分配。
 
 提交效果前还需要真实 RenderGraph 录制和画面检查，覆盖 Game/Scene View/Preview、Camera Stack、同帧重复渲染、切换 Profile/Renderer、退出播放与资源释放。记录 CPU/GPU 基线。FSR3/DLSS 的硬件路径必须另行记录测试设备和结果。

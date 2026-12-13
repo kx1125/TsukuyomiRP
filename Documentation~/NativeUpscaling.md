@@ -1,5 +1,11 @@
 # Unity 6.7 原生超分开发说明
 
+本指南对应 `6.7` 分支的首个版本，主包版本号为 `0.1.0`。在 Unity Package Manager 中通过以下 Git URL 安装。请保留完整的 `6.7/` 前缀，单独的 `v0.1.0` 指向旧版。
+
+```text
+https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.1.0
+```
+
 本分支面向 Unity 6000.7.0f1 和 URP/Core 17.7。主包不引用 Neural Rendering 和 UnityRHI 程序集。旧项目应继续使用原分支，新项目重新创建 URP 资产和超分选项。不要启用旧宏。
 
 ## 项目设置

@@ -144,6 +144,7 @@ namespace Tsukuyomi.Rendering.Editor.ShaderGUI
             {
                 DrawProperty("_SpecularHighlights", "Specular Highlights");
                 DrawProperty("_EnvironmentReflections", "Environment Reflections");
+                DrawProperty("_ScreenSpaceReflections", "Screen Space Reflections");
                 DrawProperty("_QueueOffset", "Sorting Priority");
                 materialEditor.EnableInstancingField();
                 materialEditor.DoubleSidedGIField();
@@ -218,6 +219,7 @@ namespace Tsukuyomi.Rendering.Editor.ShaderGUI
             SetKeyword(material, EmissionKeyword,
                 (material.globalIlluminationFlags & MaterialGlobalIlluminationFlags.AnyEmissive) != 0);
             SetKeyword(material, SpecularHighlightsOffKeyword, material.HasProperty("_SpecularHighlights") && material.GetFloat("_SpecularHighlights") == 0.0f);
+            SetKeyword(material, "_SCREENSPACEREFLECTIONS_OFF", material.HasProperty("_ScreenSpaceReflections") && material.GetFloat("_ScreenSpaceReflections") == 0.0f);
             SetKeyword(material, EnvironmentReflectionsOffKeyword, material.HasProperty("_EnvironmentReflections") && material.GetFloat("_EnvironmentReflections") == 0.0f);
             SetKeyword(material, ReceiveShadowsOffKeyword, material.HasProperty("_ReceiveShadows") && material.GetFloat("_ReceiveShadows") == 0.0f);
 

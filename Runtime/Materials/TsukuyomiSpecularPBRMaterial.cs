@@ -37,6 +37,7 @@ namespace Tsukuyomi.Rendering
             CoreUtils.SetKeyword(material, "TRANSMISSION", skin && material.GetFloat("_Transmission") > 0.5f);
             CoreUtils.SetKeyword(material, "_RECEIVE_SHADOWS_OFF", material.GetFloat("_ReceiveShadows") == 0);
             CoreUtils.SetKeyword(material, "_SPECULARHIGHLIGHTS_OFF", material.GetFloat("_SpecularHighlights") == 0);
+            CoreUtils.SetKeyword(material, "_SCREENSPACEREFLECTIONS_OFF", material.HasProperty("_ScreenSpaceReflections") && material.GetFloat("_ScreenSpaceReflections") == 0);
             CoreUtils.SetKeyword(material, "_ENVIRONMENTREFLECTIONS_OFF", material.GetFloat("_EnvironmentReflections") == 0);
             bool emission = material.GetColor("_EmissionColor").maxColorComponent > 0;
             CoreUtils.SetKeyword(material, "_EMISSION", emission);

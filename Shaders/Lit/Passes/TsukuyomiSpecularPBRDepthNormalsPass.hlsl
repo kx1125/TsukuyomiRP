@@ -3,6 +3,8 @@
 
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Material/TsukuyomiSpecularPBRInput.hlsl"
 
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PackNormalsTexture.hlsl"
+
 #if defined(LOD_FADE_CROSSFADE)
     #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/LODCrossFade.hlsl"
 #endif
@@ -74,13 +76,9 @@ void TsukuyomiSpecularPBRDepthNormalsFragment(
 
     normalWS = NormalizeNormalPerPixel(normalWS);
 
-#if defined(_GBUFFER_NORMALS_OCT)
-    float2 octNormalWS = PackNormalOctQuadEncode(normalWS);
-    float2 remappedOctNormalWS = saturate(octNormalWS * 0.5 + 0.5);
-    half3 packedNormalWS = PackFloat2To888(remappedOctNormalWS);
-    outNormalWS = half4(packedNormalWS, 0.0h);
-#else
-    outNormalWS = half4(normalWS, 0.0h);
+    outNormalWS = half4(PackNormalWSToTexture(normalWS), 0.0h);
+#if defined(TSUKUYOMI_DEPTH_NORMALS_SMOOTHNESS) && defined(_WRITE_SMOOTHNESS) && !defined(_SCREENSPACEREFLECTIONS_OFF)
+    outNormalWS.a = 1.0h - SpecularPBRRoughness(SampleSpecularPBRMask(input.uv).g, _Roughness);
 #endif
 
 #ifdef _WRITE_RENDERING_LAYERS

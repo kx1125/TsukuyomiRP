@@ -57,7 +57,7 @@ namespace Tsukuyomi.Rendering.Editor.ShaderGUI
             EditorGUILayout.Space();
             EditorGUILayout.LabelField("Lighting", EditorStyles.boldLabel);
             foreach (string name in new[] { "_MicroShadowOpacity", "_IndirectDiffuseIntensity", "_IndirectSpecularIntensity",
-                "_HorizonOcclusionPower", "_SpecularHighlights", "_EnvironmentReflections", "_ReceiveShadows", "_QueueOffset" }) Property(name);
+                "_HorizonOcclusionPower", "_SpecularHighlights", "_EnvironmentReflections", "_ScreenSpaceReflections", "_ReceiveShadows", "_QueueOffset" }) Property(name);
             editor.EnableInstancingField(); editor.DoubleSidedGIField();
             EditorGUI.EndChangeCheck();
             // Includes Undo/Redo and newly created materials whose default pass state is enabled.

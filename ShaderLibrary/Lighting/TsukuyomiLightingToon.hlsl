@@ -4,7 +4,7 @@
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/CommonLighting.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/BRDF.hlsl"
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Toon/ToonDebugging3D.hlsl"
-#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/GlobalIllumination.hlsl"
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiEnvironmentReflection.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RealtimeLights.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/AmbientOcclusion.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DBuffer.hlsl"
@@ -115,7 +115,7 @@ half3 ToonEnvironmentBRDFSpecularDFG(ToonBRDFData brdfData, half NoV, half fresn
 }
 
 half3 ToonGlobalIllumination(ToonBRDFData brdfData, half3 bakedGI, TsukuyomiBRDFOcclusionFactor aoFactor,
-    half3 normalWS, half3 viewDirectionWS)
+    half3 normalWS, half3 viewDirectionWS, float3 positionWS, float2 screenUV)
 {
     if (IsOnlyAOLightingFeatureEnabled())
     {
@@ -127,10 +127,24 @@ half3 ToonGlobalIllumination(ToonBRDFData brdfData, half3 bakedGI, TsukuyomiBRDF
     return indirectDiffuse;
 #else
     float3 reflectVector = reflect(-float3(viewDirectionWS), float3(normalWS));
-    float2 uv = DirectionToLatLongCoordinate(reflectVector);
-    uint maxMip = (uint)log2(max(1.0, max(_EnvironmentMap_TexelSize.z, _EnvironmentMap_TexelSize.w)));
-    half mip = PerceptualRoughnessToMipmapLevel(brdfData.perceptualRoughness, maxMip);
-    half3 indirectSpecular = SAMPLE_TEXTURE2D_LOD(_EnvironmentMap, sampler_Trilinear_RepeatU_ClampV, uv, mip).rgb;
+    half3 indirectSpecular;
+#if defined(_TSUKUYOMI_PLANAR_REFLECTION) || (defined(_SCREEN_SPACE_REFLECTION) && !defined(_SCREENSPACEREFLECTIONS_OFF))
+    // Keep the authored lat-long map whenever no reflection provider is active.
+    bool useProvider = _TsukuyomiPlanarReflectionEnabled > 0.5;
+#if defined(_SCREEN_SPACE_REFLECTION) && !defined(_SCREENSPACEREFLECTIONS_OFF)
+    useProvider = true;
+#endif
+    if (useProvider)
+        indirectSpecular = TsukuyomiGlossyEnvironmentReflection(reflectVector, positionWS,
+            brdfData.perceptualRoughness, 1.0h, screenUV);
+    else
+#endif
+    {
+        float2 uv = DirectionToLatLongCoordinate(reflectVector);
+        uint maxMip = (uint)log2(max(1.0, max(_EnvironmentMap_TexelSize.z, _EnvironmentMap_TexelSize.w)));
+        half mip = PerceptualRoughnessToMipmapLevel(brdfData.perceptualRoughness, maxMip);
+        indirectSpecular = SAMPLE_TEXTURE2D_LOD(_EnvironmentMap, sampler_Trilinear_RepeatU_ClampV, uv, mip).rgb;
+    }
 
     half NoV = saturate(dot(normalWS, viewDirectionWS));
     half fresnelTerm = Pow4(1.0h - NoV);
@@ -262,7 +276,7 @@ URP_LIGHT_ACCUM4 TsukuyomiFragmentToon(InputData inputData, ToonSurfaceData surf
     TsukuyomiLightingData lightingData = (TsukuyomiLightingData)0;
     lightingData.emissionColor = surfaceData.emission;
     lightingData.giColor = ToonGlobalIllumination(brdfData, inputData.bakedGI, brdfOcclusionFactor,
-        inputData.normalWS, inputData.viewDirectionWS);
+        inputData.normalWS, inputData.viewDirectionWS, inputData.positionWS, inputData.normalizedScreenSpaceUV);
 
 #ifdef _LIGHT_LAYERS
     if (IsMatchingLightLayer(mainLight.layerMask, meshRenderingLayers))

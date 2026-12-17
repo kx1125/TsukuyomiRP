@@ -27,6 +27,7 @@ Shader "TsukuyomiRP/Lit/PBR"
         _HorizonOcclusionPower("Horizon Occlusion Power", Range(0.0, 4.0)) = 2.0
 
         [ToggleOff(_SPECULARHIGHLIGHTS_OFF)] _SpecularHighlights("Specular Highlights", Float) = 1.0
+        [ToggleOff(_SCREENSPACEREFLECTIONS_OFF)] _ScreenSpaceReflections("Screen Space Reflections", Float) = 1.0
         [ToggleOff(_ENVIRONMENTREFLECTIONS_OFF)] _EnvironmentReflections("Environment Reflections", Float) = 1.0
 
         [HideInInspector] _ClearCoatMask("_ClearCoatMask", Float) = 0.0
@@ -108,6 +109,8 @@ Shader "TsukuyomiRP/Lit/PBR"
             #pragma multi_compile_fragment _ _REFLECTION_PROBE_ATLAS
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
+            #pragma multi_compile_fragment _ _SCREEN_SPACE_REFLECTION
+            #pragma shader_feature_local_fragment _SCREENSPACEREFLECTIONS_OFF
             #pragma multi_compile_fragment _ _SCREEN_SPACE_IRRADIANCE
             #pragma multi_compile _ _EXPOSURE
             #pragma multi_compile_fragment _ _TSUKUYOMI_SCREEN_SPACE_GLOBAL_ILLUMINATION
@@ -228,6 +231,9 @@ Shader "TsukuyomiRP/Lit/PBR"
             #pragma shader_feature_local _ALPHATEST_ON
             #pragma multi_compile _ LOD_FADE_CROSSFADE
             #pragma multi_compile_fragment _ _GBUFFER_NORMALS_OCT
+            #pragma multi_compile _ _WRITE_SMOOTHNESS
+            #pragma shader_feature_local_fragment _SCREENSPACEREFLECTIONS_OFF
+            #define TSUKUYOMI_DEPTH_NORMALS_SMOOTHNESS 1
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RenderingLayers.hlsl"
 
             #pragma multi_compile_instancing

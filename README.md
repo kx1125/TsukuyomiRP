@@ -10,6 +10,8 @@ TsukuyomiRP adds profile-driven RenderGraph passes, stylized lighting, shadows a
 
 The `6.7` branch starts a separate version series at package version `0.1.0`. Use the full Git tag `6.7/v0.1.1`. The unprefixed `v0.1.0` belongs to the older series. Existing projects should keep their matching release. The Unity 6.7 API requires new upscaling settings and provides no automatic migration of older assets.
 
+**Unreleased on the 6.7 development line.** The [native rendering guide](Documentation~/NativeRendering.md) covers SSR, native SSAO and GTAO, Fixed Exposure, AgX and Bloom. These changes require the updated checkout. The installation examples below still pin the published release.
+
 ## Install
 
 Install Git and Git LFS before opening Unity. In **Window > Package Management > Package Manager**, select **Install package from git URL** and paste the following URL.
@@ -50,9 +52,13 @@ Each RendererFeature owns its Pass runtime instances and camera resources. Passe
 
 Settings resolve from node defaults, then checked Volume fields, then explicit camera overrides. **Enabled is the master switch:** an absent or disabled node cannot be activated by Volume or camera API overrides.
 
+## Native rendering in the development checkout
+
+Place the URP **Screen Space Reflection** and **Screen Space Ambient Occlusion** features before **Tsukuyomi Feature**. Use the camera's Volume to choose the active effects. For material shading leave **After Opaque** off. Native AO takes precedence over custom GTAO per camera. Opt into **Apply Gradient To Native AO** on the GTAO node for styling.
+
 ## Post-processing
 
-Enable **Post Processing** on the camera and add **Bloom**, **Diffusion** or **Tonemapping** to the **BeforePostProcess** stage. The final Uber draw blends the active effects in Profile order. To tune Diffusion, set **Intensity**, **Radius** and **Highlight Limit** on the node or in the **TsukuyomiRP/Postprocessing/Diffusion** Volume override.
+Enable **Post Processing** on the camera and add **Bloom**, **Diffusion** or **Tonemapping** to the **BeforePostProcess** stage. The custom composite blends the active effects in Profile order. In the development checkout, an active URP tonemapper or Bloom composite replaces the matching custom effect and leaves Diffusion available. To tune Diffusion, set **Intensity**, **Radius** and **Highlight Limit** on the node or in the **TsukuyomiRP/Postprocessing/Diffusion** Volume override.
 
 ## Toon environment materials and object outlines
 

@@ -2,6 +2,19 @@
 
 The `6.7` branch uses tags of the form `6.7/vX.Y.Z`. The package version contains only `X.Y.Z`. The earlier releases on `main` keep their original tags.
 
+## [Unreleased]
+
+### Added
+
+- Per-camera native pass detection, Renderer Feature order diagnostics and opt-in styling for URP SSAO and GTAO.
+- Screen-space reflection sampling, material opt-out and DepthNormals smoothness on PBR, SpecularPBR, both OpenPBR quality tiers and Toon Environment Common. See [native rendering](Documentation~/NativeRendering.md).
+
+### Fixed
+
+- Avoid duplicate GTAO, tonemapping and Bloom work when the native producer runs. Release custom AO bindings after use and keep Diffusion independent.
+- Correct pre-exposure of reflected color and volume lighting. Allow planar reflection materials that declare the local keyword.
+- Fix the additional vertex lights variant of PBR and the SpecularPBR DepthNormals dependency.
+
 ## [0.1.1] - 2026-12-13
 
 Install with `https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.1.1`.

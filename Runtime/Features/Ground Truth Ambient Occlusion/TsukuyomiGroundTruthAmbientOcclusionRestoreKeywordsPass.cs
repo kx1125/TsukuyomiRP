@@ -26,11 +26,15 @@ namespace Tsukuyomi.Rendering
             context.Builder.AllowGlobalStateModification(true);
             context.Builder.SetGlobalTextureAfterPass(context.RenderGraph.defaultResources.whiteTexture,
                 TsukuyomiGroundTruthAmbientOcclusionPass.GradientTextureId);
+            context.Builder.SetGlobalTextureAfterPass(context.RenderGraph.defaultResources.whiteTexture,
+                TsukuyomiGroundTruthAmbientOcclusionPass.ScreenSpaceOcclusionTextureId);
             context.SetRenderFunc(static (data, graphContext) =>
             {
                 graphContext.cmd.SetKeyword(
                     TsukuyomiGroundTruthAmbientOcclusionPass.ScreenSpaceOcclusionGlobalKeyword,
                     false);
+                graphContext.cmd.SetGlobalVector(TsukuyomiGroundTruthAmbientOcclusionPass.AmbientOcclusionParamId,
+                    UnityEngine.Vector4.zero);
                 graphContext.cmd.SetGlobalFloat(TsukuyomiGroundTruthAmbientOcclusionPass.GradientIntensityId, 0f);
             });
         }

@@ -151,8 +151,8 @@ namespace Tsukuyomi.Rendering
         private static readonly int DepthPyramidId = Shader.PropertyToID("_DepthPyramid");
         private static readonly int AOPackedDataId = Shader.PropertyToID("_AOPackedData");
         private static readonly int OcclusionTextureId = Shader.PropertyToID("_OcclusionTexture");
-        private static readonly int ScreenSpaceOcclusionTextureId = Shader.PropertyToID("_ScreenSpaceOcclusionTexture");
-        private static readonly int AmbientOcclusionParamId = Shader.PropertyToID("_AmbientOcclusionParam");
+        internal static readonly int ScreenSpaceOcclusionTextureId = Shader.PropertyToID("_ScreenSpaceOcclusionTexture");
+        internal static readonly int AmbientOcclusionParamId = Shader.PropertyToID("_AmbientOcclusionParam");
         internal static readonly int GradientTextureId = Shader.PropertyToID("_TsukuyomiGtaoGradient");
         internal static readonly int GradientIntensityId = Shader.PropertyToID("_TsukuyomiGtaoGradientIntensity");
         private static readonly int AOBufferSizeId = Shader.PropertyToID("_AOBufferSize");

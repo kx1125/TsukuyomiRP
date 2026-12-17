@@ -23,7 +23,8 @@ half3 TsukuyomiGlossyEnvironmentReflection(half3 reflectVector, float3 positionW
             sampler_TsukuyomiPlanarReflectionTexture,
             saturate(normalizedScreenSpaceUV),
             mip).rgb;
-        return reflection * occlusion;
+        // Planar color was written by the reflected camera's forward passes.
+        return reflection * (occlusion * GetInvPreExposureMultiplier());
     }
 #endif
 

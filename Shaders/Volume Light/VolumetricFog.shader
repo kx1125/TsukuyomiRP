@@ -116,6 +116,8 @@ Shader "Hidden/VolumetricFog"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.core/Runtime/Utilities/Blit.hlsl"
             #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/DepthAwareUpsample.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareExposureTexture.hlsl"
+            #pragma multi_compile_fragment _ _EXPOSURE
 
             #pragma target 4.5
 
@@ -132,7 +134,8 @@ Shader "Hidden/VolumetricFog"
                 float4 volumetricFog = DepthAwareUpsample(input.texcoord, _VolumetricFogTexture);
                 float4 cameraColor = SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_BlitTexture, input.texcoord);
 
-                return float4(cameraColor.rgb * volumetricFog.a + volumetricFog.rgb, cameraColor.a);
+                // Transmittance is dimensionless. Only the newly scattered radiance needs exposure.
+                return float4(cameraColor.rgb * volumetricFog.a + volumetricFog.rgb * GetPreExposureMultiplier(), cameraColor.a);
             }
 
             ENDHLSL

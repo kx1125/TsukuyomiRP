@@ -19,7 +19,11 @@ namespace Tsukuyomi.Rendering
 
         public override void PrepareRecording(in PassCameraContext context, ref RenderingData data)
         {
-            Prepared = context.AllowsPostProcessing
+            // Decide before Configure and before the shared service allocates any intermediates.
+            // Do not suppress unrelated effects at the same injection point.
+            bool replaced = (this is TonemappingPass && context.Native.Tonemapping != TonemappingMode.None)
+                || (this is BloomPass && context.Native.Bloom);
+            Prepared = !replaced && context.AllowsPostProcessing
                 && TsukuyomiRenderPipelineResourcesProvider.TryGet(out var resources)
                 && _effect.Configure(this, context.Volumes, resources);
         }

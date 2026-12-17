@@ -24,7 +24,7 @@ namespace Tsukuyomi.Rendering
         }
 
         // A previous pass may already have imported the replaced resource into the executing graph.
-        private void Retire(RTHandle handle)
+        internal void Retire(RTHandle handle)
         {
             if (_cameraData == null) handle.Release();
             else (_retiredTextures ??= new()).Add(handle);

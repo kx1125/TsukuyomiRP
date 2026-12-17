@@ -24,6 +24,8 @@ namespace Tsukuyomi.Rendering
 
             context.Builder.SetRenderAttachment(activeColorTexture, 0, AccessFlags.ReadWrite);
             context.Builder.AllowGlobalStateModification(true);
+            context.Builder.SetGlobalTextureAfterPass(context.RenderGraph.defaultResources.whiteTexture,
+                TsukuyomiGroundTruthAmbientOcclusionPass.GradientTextureId);
             context.SetRenderFunc(static (data, graphContext) =>
             {
                 graphContext.cmd.SetKeyword(

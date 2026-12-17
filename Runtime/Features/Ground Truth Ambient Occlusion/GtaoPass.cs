@@ -16,6 +16,9 @@ namespace Tsukuyomi.Rendering
 
         public bool GtaoDownSample = true;
 
+        [Tooltip("Use the gradient on native before-opaque SSAO/GTAO. After Opaque cannot color earlier material draws.")]
+        public bool ApplyGradientToNativeAO;
+
         [Range(0.0f, 4.0f)]
         public float GtaoIntensity = 1.0f;
 
@@ -55,26 +58,83 @@ namespace Tsukuyomi.Rendering
     {
         private readonly GtaoPass _defaults;
         private readonly TsukuyomiGroundTruthAmbientOcclusionRestoreKeywordsPass _restore = new();
-        private bool _prepared;
+        private bool _prepared, _styleNative;
+        private readonly NativeGradientPass _publish = new(false), _clear = new(true);
         public TsukuyomiGroundTruthAmbientOcclusionPass(GtaoPass settings) => _defaults = settings;
         public override void Build(PassPlanBuilder plan)
         {
             var main = plan.Add(this, RenderPassEvent.AfterRenderingPrePasses + 2, () => _prepared);
             DepthPyramidDependency.Require(plan, main);
+            // The style branch has no depth pyramid or self-AO resources.
+            var publish = plan.AddNative(_publish, RenderPassEvent.BeforeRenderingOpaques - 1, () => _styleNative);
+            plan.After(plan.AddNative(_clear, RenderPassEvent.AfterRenderingOpaques, () => _styleNative), publish);
             plan.After(plan.Add(_restore, RenderPassEvent.BeforeRenderingPostProcessing - 1, () => _prepared), main);
         }
         public override void Initialize() => InitializeKeywords();
         public override void PrepareRecording(in PassCameraContext context, ref RenderingData data)
         {
-            _prepared = context.AllowsPostProcessing
-                && Configure(_defaults, context.Volumes?.GetComponent<TsukuyomiGroundTruthAmbientOcclusionVolume>());
+            _prepared = _styleNative = false;
+            var volume = context.Volumes?.GetComponent<TsukuyomiGroundTruthAmbientOcclusionVolume>();
+            if (!context.Native.NativeAO)
+            {
+                _prepared = context.AllowsPostProcessing && Configure(_defaults, volume);
+                return;
+            }
+            if (!_defaults.ApplyGradientToNativeAO || !context.Native.CanStyleAO || data.cameraData.isPreviewCamera)
+                return;
+            var style = TsukuyomiGroundTruthAmbientOcclusionResolvedSettings.From(_defaults, volume);
+            if (!style.Enabled || style.GradientIntensity <= 0) return;
+            if (!ReferenceEquals(_publish.Source, style.GradientTexture))
+            {
+                if (_publish.Texture != null) context.Frame.Resources.Retire(_publish.Texture);
+                _publish.Source = style.GradientTexture;
+                _publish.Texture = RTHandles.Alloc(style.GradientTexture);
+            }
+            _publish.Intensity = style.GradientIntensity;
+            _styleNative = true;
         }
         public override void Deactivate(Camera camera)
         {
-            _prepared = false;
-            Shader.DisableKeyword(ScreenSpaceOcclusionKeywordName);
-            Shader.SetGlobalTexture(ScreenSpaceOcclusionTextureId, Texture2D.whiteTexture);
-            Shader.SetGlobalFloat(GradientIntensityId, 0f);
+            // Graph work may still reference the old camera. Never overwrite URP globals from the CPU.
+            _prepared = _styleNative = false;
+        }
+        public override void Dispose()
+        {
+            _publish.Texture?.Release();
+            _publish.Source = null;
+            _publish.Texture = null;
+        }
+
+        private sealed class NativeGradientPass : ScriptableRenderPass
+        {
+            private readonly bool _clear;
+            internal Texture2D Source;
+            internal RTHandle Texture;
+            internal float Intensity;
+            internal NativeGradientPass(bool clear) => _clear = clear;
+
+            private sealed class Data
+            {
+                internal float Intensity;
+            }
+
+            public override void RecordRenderGraph(RenderGraph graph, ContextContainer frame)
+            {
+                var ao = frame.Get<UniversalResourceData>().ssaoTexture;
+                if (!ao.IsValid()) return;
+                using var builder = graph.AddRasterRenderPass<Data>(
+                    _clear ? "Tsukuyomi Clear AO Gradient" : "Tsukuyomi Native AO Gradient", out var data);
+                var gradient = _clear ? graph.defaultResources.whiteTexture : graph.ImportTexture(Texture);
+                builder.SetGlobalTextureAfterPass(gradient, GradientTextureId);
+                data.Intensity = _clear ? 0f : Intensity;
+                builder.UseTexture(ao, AccessFlags.Read);
+                builder.AllowGlobalStateModification(true);
+                builder.AllowPassCulling(false);
+                builder.SetRenderFunc(static (Data d, RasterGraphContext ctx) =>
+                {
+                    ctx.cmd.SetGlobalFloat(GradientIntensityId, d.Intensity);
+                });
+            }
         }
 
         private const int TileSize = 8;
@@ -93,7 +153,7 @@ namespace Tsukuyomi.Rendering
         private static readonly int OcclusionTextureId = Shader.PropertyToID("_OcclusionTexture");
         private static readonly int ScreenSpaceOcclusionTextureId = Shader.PropertyToID("_ScreenSpaceOcclusionTexture");
         private static readonly int AmbientOcclusionParamId = Shader.PropertyToID("_AmbientOcclusionParam");
-        private static readonly int GradientTextureId = Shader.PropertyToID("_TsukuyomiGtaoGradient");
+        internal static readonly int GradientTextureId = Shader.PropertyToID("_TsukuyomiGtaoGradient");
         internal static readonly int GradientIntensityId = Shader.PropertyToID("_TsukuyomiGtaoGradientIntensity");
         private static readonly int AOBufferSizeId = Shader.PropertyToID("_AOBufferSize");
         private static readonly int AOParams0Id = Shader.PropertyToID("_AOParams0");

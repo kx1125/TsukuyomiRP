@@ -6,8 +6,6 @@ namespace Tsukuyomi.Rendering
     [ExecuteAlways, DisallowMultipleComponent, RequireComponent(typeof(Renderer))]
     public sealed class TsukuyomiPlanarReflectionPlane : MonoBehaviour
     {
-        private const string LitPbrShaderName = "TsukuyomiRP/Lit/PBR";
-        private const string LitWaterShaderName = "TsukuyomiRP/Lit/Water";
         private const string PlanarReflectionKeyword = "_TSUKUYOMI_PLANAR_REFLECTION";
 
         private static readonly List<TsukuyomiPlanarReflectionPlane> s_ActivePlanes = new();
@@ -115,11 +113,11 @@ namespace Tsukuyomi.Rendering
                 if (!material)
                     continue;
 
-                bool usePlanarReflection = enabled
-                    && material.shader
-                    && (material.shader.name == LitPbrShaderName || material.shader.name == LitWaterShaderName);
+                // Support every opted-in shader, including OpenPBR, SpecularPBR and Toon.
+                if (!material.shader || !material.shader.keywordSpace.FindKeyword(PlanarReflectionKeyword).isValid)
+                    continue;
 
-                if (usePlanarReflection)
+                if (enabled)
                     material.EnableKeyword(PlanarReflectionKeyword);
                 else
                     material.DisableKeyword(PlanarReflectionKeyword);

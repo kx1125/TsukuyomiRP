@@ -46,7 +46,7 @@ namespace Tsukuyomi.Rendering
                 }
             }
             TsukuyomiTemporalData.Begin(renderingData.frameData);
-            _session?.Enqueue(renderer, ref renderingData);
+            _session?.Enqueue(renderer, ref renderingData, this);
             if (TsukuyomiUpscalingBridge.Scaling(UniversalRenderPipeline.asset))
                 renderer.EnqueuePass(_observer ??= new TsukuyomiTemporalData.Observer());
         }

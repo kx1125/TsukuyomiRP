@@ -281,6 +281,9 @@ namespace Tsukuyomi.Rendering
             || owner.Runtime is IRenderPassCapabilitySource source && type.IsInstanceOfType(source.Capability);
 
         public void Enqueue(ScriptableRenderer renderer, ref RenderingData data)
+            => Enqueue(renderer, ref data, null);
+
+        internal void Enqueue(ScriptableRenderer renderer, ref RenderingData data, TsukuyomiFeature feature)
         {
             // Empty and all-disabled profiles have no owners to prepare, track or deactivate.
             if (!Valid || _disposed || _owners.Count == 0) return;
@@ -290,8 +293,14 @@ namespace Tsukuyomi.Rendering
             var requirements = data.frameData.GetOrCreate<ResourceRequirements>(); requirements.Begin(camera);
             _failedThisCamera.Clear();
             var frame = new FrameContext(data.frameData);
+            var native = default(TsukuyomiNativeRenderingState);
+            if (renderer != null && feature)
+            {
+                var temporal = data.frameData.Get<TsukuyomiTemporalData>();
+                native = renderer.QueryTsukuyomiState(feature, data.frameData, temporal.PreExposure, temporal.PreviousPreExposure);
+            }
             var context = new PassCameraContext(this, renderer, frame,
-                mode is RenderingMode.Deferred or RenderingMode.DeferredPlus, requirements);
+                mode is RenderingMode.Deferred or RenderingMode.DeferredPlus, requirements, native);
             foreach (var owner in _prepareOrder) PrepareOwner(owner, context, ref data);
             foreach (var service in _servicePrepareOrder) PrepareOwner(service, context, ref data);
             bool stagesChanged = false;

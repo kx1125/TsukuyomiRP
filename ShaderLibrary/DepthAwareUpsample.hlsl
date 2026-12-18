@@ -54,12 +54,14 @@ float4 DepthAwareUpsample(float2 uv, TEXTURE2D_X(textureToUpsample))
         numValidDepths += (linearEyeDepthDist < relativeDepthThreshold);
     }
 
+    // This input only has mip 0. Avoid implicit gradients in a depth-dependent branch.
+    float4 result;
     UNITY_BRANCH
     if (numValidDepths == 4)
-    {
-        return SAMPLE_TEXTURE2D_X(textureToUpsample, sampler_LinearClamp, uv);
-    }
-    return SAMPLE_TEXTURE2D_X(textureToUpsample, sampler_PointClamp, nearestUv);
+        result = SAMPLE_TEXTURE2D_X_LOD(textureToUpsample, sampler_LinearClamp, uv, 0);
+    else
+        result = SAMPLE_TEXTURE2D_X_LOD(textureToUpsample, sampler_PointClamp, nearestUv, 0);
+    return result;
 }
 
 #endif

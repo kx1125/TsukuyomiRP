@@ -47,13 +47,19 @@ namespace Tsukuyomi.Rendering
 
         public bool TryGetWorldBounds(out Bounds worldBounds, ICollection<int> outAppendRendererIndices = null)
         {
+            return Collect(out worldBounds, outAppendRendererIndices, ~0, uint.MaxValue);
+        }
+
+        private bool Collect(out Bounds worldBounds, ICollection<int> outAppendRendererIndices, int layers, uint shadowLayers)
+        {
             worldBounds = default;
             bool found = false;
 
             for (int i = 0; i < _renderers.Count; i++)
             {
                 RendererEntry entry = _renderers[i];
-                if (!IsEntryEnabled(entry))
+                if (!IsEntryEnabled(entry) || (layers & (1 << entry.Renderer.gameObject.layer)) == 0 ||
+                    (entry.Renderer.renderingLayerMask & shadowLayers) == 0)
                     continue;
 
                 outAppendRendererIndices?.Add(i);
@@ -96,8 +102,15 @@ namespace Tsukuyomi.Rendering
             if (!renderer)
                 return;
 
+            int submeshes = int.MaxValue;
+            if (renderer is SkinnedMeshRenderer skinned)
+                submeshes = skinned.sharedMesh ? skinned.sharedMesh.subMeshCount : 0;
+            else if (renderer is MeshRenderer && renderer.TryGetComponent<MeshFilter>(out var filter))
+                submeshes = filter.sharedMesh ? filter.sharedMesh.subMeshCount : 0;
+            if (submeshes == 0) return;
+
             int initialDrawCallCount = _drawCalls.Count;
-            List<Material> materials = ListPool<Material>.Get();
+            List<Material> materials = UnityEngine.Pool.ListPool<Material>.Get();
             try
             {
                 renderer.GetSharedMaterials(materials);
@@ -105,7 +118,7 @@ namespace Tsukuyomi.Rendering
                 {
                     Material material = materials[i];
                     if (material != null && TryGetShadowCasterPass(material, out int passIndex))
-                        _drawCalls.Add(new DrawCallData(material, i, passIndex));
+                        _drawCalls.Add(new DrawCallData(material, Mathf.Min(i, submeshes - 1), passIndex));
                 }
 
                 if (_drawCalls.Count > initialDrawCallCount)
@@ -118,7 +131,7 @@ namespace Tsukuyomi.Rendering
             }
             finally
             {
-                ListPool<Material>.Release(materials);
+                UnityEngine.Pool.ListPool<Material>.Release(materials);
             }
         }
 
@@ -138,39 +151,29 @@ namespace Tsukuyomi.Rendering
 #endif
 
             return entry.Renderer.enabled
+                && !entry.Renderer.forceRenderingOff
                 && entry.Renderer.gameObject.activeInHierarchy
                 && entry.Renderer.shadowCastingMode != ShadowCastingMode.Off;
         }
 
         private static Bounds ResolveCustomWorldBounds(Renderer renderObject, Bounds localBounds)
         {
-            if (renderObject is SkinnedMeshRenderer skinnedMeshRenderer)
-            {
-                Bounds original = skinnedMeshRenderer.localBounds;
-                skinnedMeshRenderer.localBounds = localBounds;
-                Bounds world = skinnedMeshRenderer.bounds;
-                skinnedMeshRenderer.localBounds = original;
-#if UNITY_EDITOR
-                if (!Application.isPlaying)
-                    UnityEditor.EditorUtility.ClearDirty(skinnedMeshRenderer);
-#endif
-                return world;
-            }
-
-            Matrix4x4 matrix = renderObject.localToWorldMatrix;
-            Vector3 worldMin = matrix.MultiplyPoint3x4(localBounds.min);
-            Vector3 worldMax = matrix.MultiplyPoint3x4(localBounds.max);
-            Bounds bounds = default;
-            bounds.SetMinMax(Vector3.Min(worldMin, worldMax), Vector3.Max(worldMin, worldMax));
-            return bounds;
+            Matrix4x4 m = renderObject is SkinnedMeshRenderer skin && skin.rootBone
+                ? skin.rootBone.localToWorldMatrix : renderObject.localToWorldMatrix;
+            Vector3 e = localBounds.extents;
+            Vector3 radius = new(
+                Mathf.Abs(m.m00) * e.x + Mathf.Abs(m.m01) * e.y + Mathf.Abs(m.m02) * e.z,
+                Mathf.Abs(m.m10) * e.x + Mathf.Abs(m.m11) * e.y + Mathf.Abs(m.m12) * e.z,
+                Mathf.Abs(m.m20) * e.x + Mathf.Abs(m.m21) * e.y + Mathf.Abs(m.m22) * e.z);
+            return new Bounds(m.MultiplyPoint3x4(localBounds.center), 2 * radius);
         }
 
         private static bool TryGetShadowCasterPass(Material material, out int passIndex)
         {
             Shader shader = material.shader;
-            for (int i = 0; i < shader.passCount; i++)
+            for (int i = 0; shader && i < shader.passCount; i++)
             {
-                if (shader.FindPassTagValue(i, LightModeTag) == ShadowCasterTag)
+                if (shader.FindPassTagValue(i, LightModeTag) == ShadowCasterTag && material.GetShaderPassEnabled("ShadowCaster"))
                 {
                     passIndex = i;
                     return true;
@@ -201,6 +204,14 @@ namespace Tsukuyomi.Rendering
                 }
 
                 return _list.TryGetWorldBounds(out worldBounds, outAppendRendererIndices);
+            }
+
+            internal Renderer At(int index) => _list._renderers[index].Renderer;
+
+            internal bool Collect(out Bounds bounds, List<int> indices, int layers, uint shadowLayers)
+            {
+                bounds = default;
+                return _list != null && _list.Collect(out bounds, indices, layers, shadowLayers);
             }
 
             public void Draw(RasterCommandBuffer cmd, int rendererIndex)

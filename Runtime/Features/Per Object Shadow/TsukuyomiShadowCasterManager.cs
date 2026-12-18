@@ -5,6 +5,7 @@ using UnityEngine.Rendering.Universal;
 
 namespace Tsukuyomi.Rendering
 {
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     internal sealed class TsukuyomiShadowCasterManager
     {
         private const int FrustumCornerCount = 8;
@@ -34,6 +35,15 @@ namespace Tsukuyomi.Rendering
         private readonly Vector4[] _frustumCorners = new Vector4[FrustumCornerCount];
         private readonly List<Vector3> _clipInput = new(8);
         private readonly List<Vector3> _clipOutput = new(8);
+
+        internal readonly HashSet<Renderer> Selected = new();
+
+        internal void Clear()
+        {
+            _rendererIndexList.Clear();
+            _cullingResults.Clear();
+            Selected.Clear();
+        }
 
         public int VisibleCount => _cullingResults.Count;
 
@@ -78,10 +88,9 @@ namespace Tsukuyomi.Rendering
                 result.Caster.RendererList.Draw(cmd, _rendererIndexList[i]);
         }
 
-        public void Cull(UniversalCameraData cameraData, UniversalLightData lightData, int maxCount, float shadowLengthOffset)
+        public void Cull(UniversalCameraData cameraData, UniversalLightData lightData, int maxCount, float shadowLengthOffset, uint shadowLayers)
         {
-            _rendererIndexList.Clear();
-            _cullingResults.Clear();
+            Clear();
 
             if (s_Casters.Count == 0 || !TryGetMainLight(lightData, out VisibleLight mainLight))
                 return;
@@ -92,26 +101,45 @@ namespace Tsukuyomi.Rendering
             Matrix4x4 mainLightLocalToWorld = mainLight.localToWorldMatrix;
             Transform cameraTransform = camera.transform;
 
+            int layers = camera.cullingMask & mainLight.light.cullingMask;
             foreach (ITsukuyomiShadowCaster caster in s_Casters)
-                CullAndAppend(caster, cameraTransform, mainLightLocalToWorld, shadowLengthOffset);
+                CullAndAppend(caster, cameraTransform, mainLightLocalToWorld, shadowLengthOffset, layers, shadowLayers);
 
-            _cullingResults.Sort((lhs, rhs) => lhs.Priority.CompareTo(rhs.Priority));
+            _cullingResults.Sort(static (a, b) =>
+            {
+                int order = a.Priority.CompareTo(b.Priority);
+                return order != 0 ? order : a.Caster.Id.CompareTo(b.Caster.Id);
+            });
 
-            if (_cullingResults.Count > maxCount)
-                _cullingResults.RemoveRange(maxCount, _cullingResults.Count - maxCount);
+            int write = 0;
+            for (int i = 0; i < _cullingResults.Count && write < maxCount; i++)
+            {
+                var item = _cullingResults[i];
+                int end = item.RendererIndexStartInclusive;
+                for (int j = end; j < item.RendererIndexEndExclusive; j++)
+                {
+                    int index = _rendererIndexList[j];
+                    if (Selected.Add(item.Caster.RendererList.At(index)))
+                        _rendererIndexList[end++] = index;
+                }
+                if (end == item.RendererIndexStartInclusive) continue;
+                item.RendererIndexEndExclusive = end;
+                _cullingResults[write++] = item;
+            }
+            _cullingResults.RemoveRange(write, _cullingResults.Count - write);
         }
 
         private void CullAndAppend(
             ITsukuyomiShadowCaster caster,
             Transform cameraTransform,
             Matrix4x4 mainLightLocalToWorld,
-            float shadowLengthOffset)
+            float shadowLengthOffset, int layers, uint shadowLayers)
         {
             if (!caster.CanCastShadow())
                 return;
 
             int rendererIndexStart = _rendererIndexList.Count;
-            if (!caster.RendererList.TryGetWorldBounds(out Bounds bounds, _rendererIndexList))
+            if (!caster.RendererList.Collect(out Bounds bounds, _rendererIndexList, layers, shadowLayers))
                 return;
 
             Vector3 aabbCenter = bounds.center;

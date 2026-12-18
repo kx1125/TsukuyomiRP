@@ -47,7 +47,10 @@ namespace Tsukuyomi.Rendering
 
             public bool CanCastShadow()
             {
-                return _owner && _owner.isActiveAndEnabled && _owner.isCastingShadow;
+                if (!_owner || !_owner.isActiveAndEnabled || !_owner.isCastingShadow) return false;
+                // Materials and the ShadowCaster pass can change without OnValidate.
+                Rebuild();
+                return true;
             }
 
             public void Rebuild()
@@ -70,10 +73,7 @@ namespace Tsukuyomi.Rendering
         public bool isCastingShadow = true;
         public ShadowCasterClusterData[] clusterData;
 
-        private static readonly HashSet<TsukuyomiPerObjectShadowRenderer> s_ActiveRenderers = new();
-
         private ShadowCasterCluster[] _casterClusters;
-        private readonly Dictionary<Renderer, uint> _originalRenderingLayerMasks = new();
 
         private void Awake()
         {
@@ -84,24 +84,20 @@ namespace Tsukuyomi.Rendering
         private void OnEnable()
         {
             SafeCheckEditor();
-            s_ActiveRenderers.Add(this);
             RegisterClusters();
         }
 
         private void OnDisable()
         {
             UnregisterClusters();
-            s_ActiveRenderers.Remove(this);
-            RestoreRenderingLayers();
         }
 
         [Conditional("UNITY_EDITOR")]
         private void OnValidate()
         {
             UnregisterClusters();
-            RestoreRenderingLayers();
             AllocateClusters();
-            if (enabled)
+            if (isActiveAndEnabled)
                 RegisterClusters();
         }
 
@@ -158,23 +154,6 @@ namespace Tsukuyomi.Rendering
                 .ToArray();
         }
 
-        internal static void ApplyRenderingLayerMaskToAll(uint mask)
-        {
-            foreach (TsukuyomiPerObjectShadowRenderer renderer in s_ActiveRenderers)
-            {
-                if (renderer)
-                    renderer.SetupRenderingLayers(mask);
-            }
-        }
-
-        internal static void RestoreRenderingLayersForAll()
-        {
-            foreach (TsukuyomiPerObjectShadowRenderer renderer in s_ActiveRenderers)
-            {
-                if (renderer)
-                    renderer.RestoreRenderingLayers();
-            }
-        }
         private void RegisterClusters()
         {
             if (_casterClusters == null)
@@ -191,36 +170,6 @@ namespace Tsukuyomi.Rendering
 
             foreach (ShadowCasterCluster cluster in _casterClusters)
                 TsukuyomiShadowCasterManager.Unregister(cluster);
-        }
-
-        private void RestoreRenderingLayers()
-        {
-            foreach (KeyValuePair<Renderer, uint> item in _originalRenderingLayerMasks)
-            {
-                if (item.Key)
-                    item.Key.renderingLayerMask = item.Value;
-            }
-
-            _originalRenderingLayerMasks.Clear();
-        }
-        private void SetupRenderingLayers(uint mask)
-        {
-            if (_casterClusters == null)
-                return;
-
-            foreach (ShadowCasterCluster cluster in _casterClusters)
-            {
-                foreach (Renderer renderer in cluster.Renderers)
-                {
-                    if (!renderer)
-                        continue;
-
-                    if (!_originalRenderingLayerMasks.ContainsKey(renderer))
-                        _originalRenderingLayerMasks.Add(renderer, renderer.renderingLayerMask);
-
-                    renderer.renderingLayerMask = mask;
-                }
-            }
         }
     }
 }

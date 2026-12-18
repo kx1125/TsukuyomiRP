@@ -38,10 +38,9 @@ namespace Tsukuyomi.Rendering
             internal readonly Vector4[] _perObjPcssParams1 = new Vector4[MaxShadowCount];
             internal readonly Vector4[] _perObjPcssProjs = new Vector4[MaxShadowCount];
             internal readonly TsukuyomiShadowCasterManager _casterManager = new();
-            public override void Reset() { }
+            public override void Reset() => _casterManager.Clear();
         }
 
-        private bool _enabled;
         private bool _pcssEnabled;
         private TsukuyomiPerObjectShadowResolvedSettings _settings;
         private TsukuyomiPcssResolvedSettings _pcssSettings;
@@ -61,7 +60,6 @@ namespace Tsukuyomi.Rendering
             TsukuyomiPerObjectShadowVolume volume,
             in TsukuyomiPcssResolvedSettings pcss)
         {
-            _enabled = false;
             _pcssEnabled = false;
 
             if (profile == null)
@@ -85,6 +83,13 @@ namespace Tsukuyomi.Rendering
             return light.light && light.lightType == LightType.Directional && light.light.shadows != LightShadows.None;
         }
 
+        internal bool Select(SliceData slices, UniversalCameraData camera, UniversalLightData lights, uint shadowLayers)
+        {
+            slices._casterManager.Cull(camera, lights, MaxShadowCount, _settings.ShadowLengthOffset, shadowLayers);
+            SetupShadowMap(slices._casterManager.VisibleCount);
+            return _hasShadowMapDescriptor;
+        }
+
         public void Dispose()
         {
         }
@@ -99,24 +104,8 @@ namespace Tsukuyomi.Rendering
             UniversalShadowData shadowData = frameData.Get<UniversalShadowData>();
 
             var slices = frameData.GetOrCreate<SliceData>();
-            _enabled = _settings.Enabled && !cameraData.isPreviewCamera && HasShadowLight(lightData, shadowData);
-            if (_enabled)
-            {
-                slices._casterManager.Cull(cameraData, lightData, MaxShadowCount, _settings.ShadowLengthOffset);
-                SetupShadowMap(slices._casterManager.VisibleCount);
-            }
-
-            if (!_enabled || slices._casterManager.VisibleCount <= 0 || !_hasShadowMapDescriptor)
-            {
-                using var builder = renderGraph.AddRasterRenderPass("Tsukuyomi Per Object Shadow (Clear)", out PassData passData, profilingSampler);
-                builder.AllowPassCulling(false);
-                builder.AllowGlobalStateModification(true);
-                builder.SetRenderFunc((PassData _, RasterGraphContext context) =>
-                {
-                    context.cmd.SetGlobalInt(ShadowCountId, 0);
-                });
-                return;
-            }
+            if (!_hasShadowMapDescriptor || slices._casterManager.VisibleCount == 0 ||
+                !HasShadowLight(lightData, shadowData)) return;
 
             TextureHandle shadowTexture;
             using (var builder = renderGraph.AddRasterRenderPass("Tsukuyomi Per Object Shadowmap", out PassData passData, profilingSampler))

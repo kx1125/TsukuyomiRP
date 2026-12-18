@@ -107,7 +107,7 @@ half3 TsukuyomiLightingPhysicallyBased(BRDFData brdfData, BRDFData brdfDataClear
         surfaceData.clearCoatMask, specularHighlightsOff, aoFactor);
 }
 
-URP_LIGHT_ACCUM4 TsukuyomiFragmentPBR(InputData inputData, SurfaceData surfaceData)
+URP_LIGHT_ACCUM4 TsukuyomiFragmentPBR(InputData inputData, SurfaceData surfaceData, half3 geometricNormalWS)
 {
 #if defined(_SPECULARHIGHLIGHTS_OFF)
     bool specularHighlightsOff = true;
@@ -158,7 +158,7 @@ URP_LIGHT_ACCUM4 TsukuyomiFragmentPBR(InputData inputData, SurfaceData surfaceDa
     lightingData.giColor = TsukuyomiGlobalIllumination(brdfData, brdfDataClearCoat, surfaceData.clearCoatMask,
         inputData.bakedGI, brdfOcclusionFactor, inputData.positionWS,
         inputData.normalWS, inputData.viewDirectionWS,
-        inputData.normalizedScreenSpaceUV, meshRenderingLayers);
+        inputData.normalizedScreenSpaceUV, meshRenderingLayers, geometricNormalWS);
 
 #ifdef _LIGHT_LAYERS
     if (IsMatchingLightLayer(mainLight.layerMask, meshRenderingLayers))
@@ -224,6 +224,11 @@ URP_LIGHT_ACCUM4 TsukuyomiFragmentPBR(InputData inputData, SurfaceData surfaceDa
 #else
     return TsukuyomiCalculateFinalColor(lightingData, surfaceData.alpha);
 #endif
+}
+
+URP_LIGHT_ACCUM4 TsukuyomiFragmentPBR(InputData inputData, SurfaceData surfaceData)
+{
+    return TsukuyomiFragmentPBR(inputData, surfaceData, inputData.normalWS);
 }
 
 #endif

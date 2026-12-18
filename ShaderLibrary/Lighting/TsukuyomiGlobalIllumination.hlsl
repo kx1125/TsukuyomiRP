@@ -24,7 +24,7 @@ half3 TsukuyomiEnvironmentBRDFSpecularDFG(BRDFData brdfData, half NoV, half fres
 half3 TsukuyomiGlobalIllumination(BRDFData brdfData, BRDFData brdfDataClearCoat, float clearCoatMask,
     half3 bakedGI, TsukuyomiBRDFOcclusionFactor aoFactor, float3 positionWS,
     half3 normalWS, half3 viewDirectionWS, float2 normalizedScreenSpaceUV,
-    uint renderingLayers)
+    uint renderingLayers, half3 geometricNormalWS)
 {
     half3 reflectVector = reflect(-viewDirectionWS, normalWS);
     half NoV = saturate(dot(normalWS, viewDirectionWS));
@@ -35,8 +35,8 @@ half3 TsukuyomiGlobalIllumination(BRDFData brdfData, BRDFData brdfDataClearCoat,
         reflectVector, positionWS, brdfData.perceptualRoughness, 1.0h, normalizedScreenSpaceUV);
 
     // Filament-style horizon falloff reduces reflection leaks near grazing normal-map angles.
-    half horizon = saturate(1.0h + dot(reflectVector, normalWS));
-    indirectSpecular *= pow(horizon, _HorizonOcclusionPower);
+    half horizon = saturate(1.0h + dot(reflectVector, geometricNormalWS));
+    indirectSpecular *= (_HorizonOcclusionPower > 0.0h ? pow(horizon, _HorizonOcclusionPower) : 1.0h);
 
     indirectDiffuse = indirectDiffuse * brdfData.diffuse * aoFactor.indirectAmbientOcclusion * _IndirectDiffuseIntensity;
     indirectSpecular = indirectSpecular * TsukuyomiEnvironmentBRDFSpecularDFG(brdfData, NoV, fresnelTerm) * aoFactor.indirectSpecularOcclusion * _IndirectSpecularIntensity;
@@ -57,6 +57,15 @@ half3 TsukuyomiGlobalIllumination(BRDFData brdfData, BRDFData brdfDataClearCoat,
 #endif
 
     return color;
+}
+
+half3 TsukuyomiGlobalIllumination(BRDFData brdfData, BRDFData brdfDataClearCoat, float clearCoatMask,
+    half3 bakedGI, TsukuyomiBRDFOcclusionFactor aoFactor, float3 positionWS,
+    half3 normalWS, half3 viewDirectionWS, float2 normalizedScreenSpaceUV,
+    uint renderingLayers)
+{
+    return TsukuyomiGlobalIllumination(brdfData, brdfDataClearCoat, clearCoatMask, bakedGI,
+        aoFactor, positionWS, normalWS, viewDirectionWS, normalizedScreenSpaceUV, renderingLayers, normalWS);
 }
 
 #endif

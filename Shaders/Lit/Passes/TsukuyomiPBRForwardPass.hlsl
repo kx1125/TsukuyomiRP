@@ -25,7 +25,9 @@ struct TsukuyomiPBRVaryings
     float2 uv : TEXCOORD0;
     float3 positionWS : TEXCOORD1;
     half3 normalWS : TEXCOORD2;
+#if defined(_NORMALMAP)
     half4 tangentWS : TEXCOORD3;
+#endif
 
 #ifdef _ADDITIONAL_LIGHTS_VERTEX
     half4 fogFactorAndVertexLight : TEXCOORD5;
@@ -157,8 +159,10 @@ TsukuyomiPBRVaryings TsukuyomiPBRForwardVertex(TsukuyomiPBRAttributes input)
     output.positionWS = vertexInput.positionWS;
     output.normalWS = normalInput.normalWS;
 
+#if defined(_NORMALMAP)
     real sign = input.tangentOS.w * GetOddNegativeScale();
     output.tangentWS = half4(normalInput.tangentWS.xyz, sign);
+#endif
 
 #if defined(REQUIRES_VERTEX_SHADOW_COORD_INTERPOLATOR)
     output.shadowCoord = GetShadowCoord(vertexInput);
@@ -210,9 +214,13 @@ void TsukuyomiPBRForwardFragment(
 
     TsukuyomiPBRInitializeBakedGIData(input, inputData);
 
-    URP_LIGHT_ACCUM4 color = TsukuyomiFragmentPBR(inputData, surfaceData);
+    URP_LIGHT_ACCUM4 color = TsukuyomiFragmentPBR(inputData, surfaceData, NormalizeNormalPerPixel(input.normalWS));
     color.rgb = TsukuyomiFoggedColor(color.rgb, inputData.fogCoord);
     color.a = OutputAlpha(color.a, IsSurfaceTypeTransparent());
+#if defined(_ALPHAMODULATE_ON)
+    // DstColor/Zero multiplies by this value. Zero coverage must leave the whole target alone.
+    color.rgb = lerp(1.0h.xxx, color.rgb, saturate(color.a));
+#endif
 
     outColor = color;
 

@@ -217,7 +217,7 @@ namespace Tsukuyomi.Rendering.Editor.ShaderGUI
             SetKeyword(material, AlphaTestKeyword, GetFloat(material, "_AlphaClip") > 0.5f);
             SetKeyword(material, NormalMapKeyword, material.HasProperty("_BumpMap") && material.GetTexture("_BumpMap") != null);
             SetKeyword(material, EmissionKeyword,
-                (material.globalIlluminationFlags & MaterialGlobalIlluminationFlags.AnyEmissive) != 0);
+                material.HasProperty("_EmissionColor") && material.GetColor("_EmissionColor").maxColorComponent > 0.0f);
             SetKeyword(material, SpecularHighlightsOffKeyword, material.HasProperty("_SpecularHighlights") && material.GetFloat("_SpecularHighlights") == 0.0f);
             SetKeyword(material, "_SCREENSPACEREFLECTIONS_OFF", material.HasProperty("_ScreenSpaceReflections") && material.GetFloat("_ScreenSpaceReflections") == 0.0f);
             SetKeyword(material, EnvironmentReflectionsOffKeyword, material.HasProperty("_EnvironmentReflections") && material.GetFloat("_EnvironmentReflections") == 0.0f);
@@ -243,6 +243,7 @@ namespace Tsukuyomi.Rendering.Editor.ShaderGUI
             int queueOffset = Mathf.Clamp((int)GetFloat(material, "_QueueOffset"), -50, 50);
 
             SetKeyword(material, SurfaceTransparentKeyword, transparent);
+            SetFloat(material, "_AlphaToMask", alphaClip && !transparent ? 1.0f : 0.0f);
 
             if (transparent)
             {
@@ -280,7 +281,7 @@ namespace Tsukuyomi.Rendering.Editor.ShaderGUI
                     SetBlend(material, BlendMode.SrcAlpha, BlendMode.One, BlendMode.One, BlendMode.One);
                     break;
                 case 3:
-                    SetBlend(material, BlendMode.DstColor, BlendMode.Zero, BlendMode.DstAlpha, BlendMode.Zero);
+                    SetBlend(material, BlendMode.DstColor, BlendMode.Zero, BlendMode.Zero, BlendMode.One);
                     break;
                 default:
                     SetBlend(material, BlendMode.SrcAlpha, BlendMode.OneMinusSrcAlpha, BlendMode.One, BlendMode.OneMinusSrcAlpha);

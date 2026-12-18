@@ -267,6 +267,7 @@ Shader "TsukuyomiRP/Lit/PBR"
         {
             Name "MotionVectors"
             Tags { "LightMode" = "MotionVectors" }
+            Cull[_Cull]
             ColorMask RG
 
             HLSLPROGRAM

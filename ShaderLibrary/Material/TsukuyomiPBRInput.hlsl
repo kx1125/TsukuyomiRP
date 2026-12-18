@@ -142,7 +142,7 @@ inline void InitializeTsukuyomiPBRSurfaceData(float2 uv, out SurfaceData outSurf
 
     outSurfaceData.alpha = TsukuyomiAlpha(albedoAlpha.a, _BaseColor, _Cutoff);
     outSurfaceData.albedo = albedoAlpha.rgb * _BaseColor.rgb;
-    outSurfaceData.albedo = AlphaModulate(outSurfaceData.albedo, outSurfaceData.alpha);
+    // Multiply interpolates the final lit factor towards white (including emission).
     outSurfaceData.metallic = maskData.metallic;
     outSurfaceData.specular = half3(0.0h, 0.0h, 0.0h);
     outSurfaceData.smoothness = saturate(1.0h - maskData.roughness);

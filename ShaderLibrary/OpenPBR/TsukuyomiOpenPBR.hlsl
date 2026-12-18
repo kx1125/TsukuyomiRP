@@ -24,12 +24,14 @@ TsukuyomiOpenPBRPrepared TsukuyomiOpenPBRPrepare(TsukuyomiOpenPBRMaterial m, Tsu
     if (m.coatWeight > 0.0)
         p.coatSpecular = TsuOPBRPrepareSpecular(g.coatNormalWS, g.tangentWS, g.tangentSign,
             g.viewDirectionWS, m.coatRoughness, 0.0, m.coatIOR, 0.0, 1.0);
-    p.fuzzN = TsuOPBRNormalize(lerp(g.normalWS, g.coatNormalWS, m.coatWeight), g.normalWS);
-    // LTC coordinates align +X with the projected view direction.
-    TsuOPBRBasis(p.fuzzN, g.viewDirectionWS, 1.0, p.fuzzT, p.fuzzB);
     if (m.fuzzWeight > 0.0)
+    {
+        p.fuzzN = TsuOPBRNormalize(lerp(g.normalWS, g.coatNormalWS, m.coatWeight), g.normalWS);
+        // LTC coordinates align +X with the projected view direction.
+        TsuOPBRBasis(p.fuzzN, g.viewDirectionWS, 1.0, p.fuzzT, p.fuzzB);
         p.fuzzLtc = TsuOPBRFuzzCoefficients(saturate(dot(p.fuzzN, g.viewDirectionWS)), m.fuzzRoughness);
-    p.fuzzEnergy = m.fuzzWeight * saturate(p.fuzzLtc.z);
+        p.fuzzEnergy = m.fuzzWeight * saturate(p.fuzzLtc.z);
+    }
     // OpenPBR 1.1.1 interfaced-Lambertian darkening approximation.
     float Fav = TsuOPBRF0(m.coatIOR) + (1.0 - TsuOPBRF0(m.coatIOR)) / 21.0;
     if (m.coatIOR <= 1.00001) Fav = 0.0;

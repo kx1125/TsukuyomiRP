@@ -297,6 +297,7 @@ Shader "TsukuyomiRP/OpenPBR/High"
         {
             Name "MotionVectors"
             Tags { "LightMode" = "MotionVectors" }
+            Cull[_Cull]
             ColorMask RG
 
             HLSLPROGRAM

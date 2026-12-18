@@ -19,9 +19,15 @@ namespace Tsukuyomi.Rendering
         {
             RenderPipelineManager.beginCameraRendering -= ResetCamera;
             RenderPipelineManager.beginCameraRendering += ResetCamera;
-            Shader.SetGlobalFloat(ReadyId, 0);
+            RenderPipelineManager.endCameraRendering -= ResetCamera;
+            RenderPipelineManager.endCameraRendering += ResetCamera;
+            ResetCamera(default, null);
         }
 
-        private static void ResetCamera(ScriptableRenderContext context, Camera camera) => Shader.SetGlobalFloat(ReadyId, 0);
+        private static void ResetCamera(ScriptableRenderContext context, Camera camera)
+        {
+            Shader.SetGlobalFloat(ReadyId, 0);
+            Shader.SetGlobalVector(LightingScaleId, Vector4.one);
+        }
     }
 }

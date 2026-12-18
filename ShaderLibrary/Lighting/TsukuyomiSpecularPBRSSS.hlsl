@@ -40,14 +40,19 @@ float3 SpecularPBRSampleTransmission(float2 uv, float occlusion)
 float3 SpecularPBRCompositeSkin(TsukuyomiOpenPBRResponse lighting, float3 baseTexture,
     float skinMask, float3 positionWS, float2 screenUV, float3 emission)
 {
+    float3 color = lighting.diffuse + lighting.specular + emission;
 #if defined(_SSS_ON)
-    if (skinMask > 0.0 && SpecularPBRHasSkinLighting(positionWS, screenUV))
+    // Keep the Common result initialized on every path, including zero coverage.
+    UNITY_BRANCH if (skinMask > 0.0 && _TsukuyomiSpecularPBRSSSReady >= 0.5)
     {
-        float3 scattered = SAMPLE_TEXTURE2D_X_LOD(_LightingTexBlurred, sampler_LinearClamp, screenUV, 0).rgb * baseTexture;
-        return SpecularPBRComposite(lighting.diffuse, lighting.specular, scattered, skinMask, emission);
+        if (SpecularPBRHasSkinLighting(positionWS, screenUV))
+        {
+            float3 scattered = SAMPLE_TEXTURE2D_X_LOD(_LightingTexBlurred, sampler_LinearClamp, screenUV, 0).rgb * baseTexture;
+            color = SpecularPBRComposite(lighting.diffuse, lighting.specular, scattered, skinMask, emission);
+        }
     }
 #endif
-    return lighting.diffuse + lighting.specular + emission;
+    return color;
 }
 
 #endif

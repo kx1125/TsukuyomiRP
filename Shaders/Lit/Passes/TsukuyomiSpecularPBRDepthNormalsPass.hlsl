@@ -23,7 +23,10 @@ struct TsukuyomiSpecularPBRDepthNormalsVaryings
     float4 positionCS : SV_POSITION;
     float2 uv : TEXCOORD0;
     half3 normalWS : TEXCOORD1;
+#if defined(_NORMALMAP) || defined(ENABLE_DETAIL_NORMALMAP)
     half4 tangentWS : TEXCOORD2;
+#endif
+    float3 viewDirectionWS : TEXCOORD3;
     UNITY_VERTEX_INPUT_INSTANCE_ID
     UNITY_VERTEX_OUTPUT_STEREO
 };
@@ -38,11 +41,15 @@ TsukuyomiSpecularPBRDepthNormalsVaryings TsukuyomiSpecularPBRDepthNormalsVertex(
 
     VertexNormalInputs normalInput = GetVertexNormalInputs(input.normalOS, input.tangentOS);
     output.uv = TRANSFORM_TEX(input.texcoord, _BaseMap);
-    output.positionCS = TransformObjectToHClip(input.positionOS.xyz);
+    VertexPositionInputs position = GetVertexPositionInputs(input.positionOS.xyz);
+    output.positionCS = position.positionCS;
+    output.viewDirectionWS = GetWorldSpaceViewDir(position.positionWS);
     output.normalWS = normalInput.normalWS;
 
+#if defined(_NORMALMAP) || defined(ENABLE_DETAIL_NORMALMAP)
     real sign = input.tangentOS.w * GetOddNegativeScale();
     output.tangentWS = half4(normalInput.tangentWS.xyz, sign);
+#endif
     return output;
 }
 
@@ -74,7 +81,8 @@ void TsukuyomiSpecularPBRDepthNormalsFragment(
     float3 normalWS = input.normalWS;
 #endif
 
-    normalWS = NormalizeNormalPerPixel(normalWS);
+    // Match the Forward view hemisphere before any screen-space decal correction.
+    normalWS = SpecularPBRRasterNormal(NormalizeNormalPerPixel(normalWS), SafeNormalize(input.viewDirectionWS));
 
     outNormalWS = half4(PackNormalWSToTexture(normalWS), 0.0h);
 #if defined(TSUKUYOMI_DEPTH_NORMALS_SMOOTHNESS) && defined(_WRITE_SMOOTHNESS) && !defined(_SCREENSPACEREFLECTIONS_OFF)

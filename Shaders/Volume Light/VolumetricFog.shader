@@ -18,13 +18,19 @@ Shader "Hidden/VolumetricFog"
 
             HLSLPROGRAM
 
+            #pragma multi_compile_local_fragment _ _FOG_SINGLE_SHADOW _FOG_CASCADE_SHADOW
+            #if defined(_FOG_SINGLE_SHADOW)
+                #define _MAIN_LIGHT_SHADOWS 1
+            #elif defined(_FOG_CASCADE_SHADOW)
+                #define _MAIN_LIGHT_SHADOWS_CASCADE 1
+            #endif
+
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.core/Runtime/Utilities/Blit.hlsl"
             #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/VolumetricFog.hlsl"
 
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
 
-            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _ADDITIONAL_LIGHTS
             #pragma multi_compile _ _ADDITIONAL_LIGHT_SHADOWS
             // #pragma multi_compile_fragment _ _LIGHT_COOKIES

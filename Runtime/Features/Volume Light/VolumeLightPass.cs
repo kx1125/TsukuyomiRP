@@ -65,16 +65,14 @@ namespace Tsukuyomi.Rendering
     internal sealed class TsukuyomiVolumetricFogPass : GraphFeaturePass
     {
         private readonly VolumeLightPass _defaults;
-        private readonly MainLightShadowKeywordsRestorePass _restore = new();
         private bool _prepared;
         public TsukuyomiVolumetricFogPass(VolumeLightPass settings) => _defaults = settings;
         public override void Build(PassPlanBuilder plan)
         {
             var stage = RenderPassEvent.BeforeRenderingPostProcessing - 3;
-            var main = plan.Add(this, stage, () => _prepared);
-            plan.After(plan.Add(_restore, stage, () => _prepared), main);
+            plan.Add(this, stage, () => _prepared);
         }
-        public override void Initialize() { InitializeKeywords(); MainLightShadowKeywordsRestorePass.InitializeKeywords(); }
+
         public override void PrepareRecording(in PassCameraContext context, ref RenderingData data)
         {
             _prepared = context.AllowsPostProcessing
@@ -111,9 +109,6 @@ namespace Tsukuyomi.Rendering
         private static readonly int AnisotropiesArrayId = Shader.PropertyToID("_Anisotropies");
         private static readonly int ScatteringsArrayId = Shader.PropertyToID("_Scatterings");
         private static readonly int RadiiSqArrayId = Shader.PropertyToID("_RadiiSq");
-        private static GlobalKeyword MainLightShadowCascadesKeyword;
-        private static GlobalKeyword MainLightShadowScreenKeyword;
-        private static bool s_KeywordsInitialized;
 
         [Read(BuiltinTexture.CameraDepthTexture)]
         public TextureSlot depth = TextureSlot.Read("Depth", BuiltinTexture.CameraDepthTexture);
@@ -139,16 +134,6 @@ namespace Tsukuyomi.Rendering
         }
 
         public override string Name => "Volume Light";
-
-        internal static void InitializeKeywords()
-        {
-            if (s_KeywordsInitialized)
-                return;
-
-            MainLightShadowCascadesKeyword = GlobalKeyword.Create(ShaderKeywordStrings.MainLightShadowCascades);
-            MainLightShadowScreenKeyword = GlobalKeyword.Create(ShaderKeywordStrings.MainLightShadowScreen);
-            s_KeywordsInitialized = true;
-        }
 
         private bool Configure(VolumeLightPass profile, TsukuyomiVolumeLightVolume volume)
         {
@@ -193,6 +178,8 @@ namespace Tsukuyomi.Rendering
         private sealed class RenderData
         {
             public TextureHandle CameraColor;
+            public TextureHandle CameraDepth;
+            public int ShadowCascades;
             public TextureHandle DownsampledDepth;
             public TextureHandle VolumetricFog;
             public TextureHandle BlurTemp;
@@ -242,6 +229,21 @@ namespace Tsukuyomi.Rendering
             node.Builder.UseTexture(cameraColor, AccessFlags.ReadWrite);
             node.Builder.AllowGlobalStateModification(true);
 
+            // Sample world-space shadows at the scattering point. Screen shadows describe the surface only.
+            var shadowData = context.FrameData.Get<UniversalShadowData>();
+            var mainShadow = context.FrameData.Get<UniversalResourceData>().mainShadowsTexture;
+            var lights = context.LightData.visibleLights;
+            passData.ShadowCascades = 0;
+            if (_settings.EnableMainLightContribution && _settings.Scattering > 0f
+                && (uint)passData.MainLightIndex < (uint)lights.Length
+                && lights[passData.MainLightIndex].light is Light sun && sun.shadows != LightShadows.None
+                && shadowData.supportsMainLightShadows && shadowData.mainLightShadowCascadesCount > 0 && mainShadow.IsValid())
+            {
+                node.Builder.UseTexture(mainShadow, AccessFlags.Read);
+                passData.ShadowCascades = shadowData.mainLightShadowCascadesCount;
+            }
+
+            passData.CameraDepth = cameraDepth;
             passData.CameraColor = cameraColor;
             passData.DownsampledDepth = downsampledDepth;
             passData.VolumetricFog = volumetricFog;
@@ -250,26 +252,26 @@ namespace Tsukuyomi.Rendering
 
             node.SetRenderFunc(static (state, graphContext) =>
             {
-                Rect halfViewport = new(0.0f, 0.0f, Mathf.Max(1, state.Width / 2), Mathf.Max(1, state.Height / 2));
+                Rect halfViewport = new(0.0f, 0.0f, Mathf.Max(1, (state.Width + 1) / 2), Mathf.Max(1, (state.Height + 1) / 2));
                 Rect fullViewport = new(0.0f, 0.0f, state.Width, state.Height);
 
                 using (new ProfilingScope(graphContext.cmd, _downsampleDepthSampler))
                 {
                     graphContext.cmd.SetRenderTarget(state.DownsampledDepth, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
                     graphContext.cmd.SetViewport(halfViewport);
-                    Blitter.BlitTexture(graphContext.cmd, state.DownsampledDepth, Vector2.one, state.DownsampleDepthMaterial, DownsampleDepthPass);
+                    Blitter.BlitTexture(graphContext.cmd, state.CameraDepth, Vector2.one, state.DownsampleDepthMaterial, DownsampleDepthPass);
                     graphContext.cmd.SetGlobalTexture(DownsampledCameraDepthTextureId, state.DownsampledDepth);
                 }
 
-                graphContext.cmd.SetKeyword(MainLightShadowScreenKeyword, false);
-                graphContext.cmd.SetKeyword(MainLightShadowCascadesKeyword, true);
+                SetKeyword(state.VolumetricFogMaterial, "_FOG_SINGLE_SHADOW", state.ShadowCascades == 1);
+                SetKeyword(state.VolumetricFogMaterial, "_FOG_CASCADE_SHADOW", state.ShadowCascades > 1);
 
                 using (new ProfilingScope(graphContext.cmd, _raymarchSampler))
                 {
                     UpdateVolumetricFogMaterialParameters(state.VolumetricFogMaterial, state.Settings, state.MainLightIndex, state.AdditionalLightsCount, state.VisibleLights);
                     graphContext.cmd.SetRenderTarget(state.VolumetricFog, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
                     graphContext.cmd.SetViewport(halfViewport);
-                    Blitter.BlitTexture(graphContext.cmd, state.VolumetricFog, Vector2.one, state.VolumetricFogMaterial, VolumetricFogRenderPass);
+                    Blitter.BlitTexture(graphContext.cmd, state.DownsampledDepth, Vector2.one, state.VolumetricFogMaterial, VolumetricFogRenderPass);
                 }
 
                 using (new ProfilingScope(graphContext.cmd, _blurSampler))
@@ -322,8 +324,8 @@ namespace Tsukuyomi.Rendering
 
         private static TextureDesc CreateHalfDesc(RenderTextureDescriptor cameraDescriptor, GraphicsFormat format, string name)
         {
-            return TextureDescriptors.Color2D(Mathf.Max(1, cameraDescriptor.width / 2),
-                Mathf.Max(1, cameraDescriptor.height / 2), format, name, FilterMode.Bilinear);
+            return TextureDescriptors.Color2D(Mathf.Max(1, (cameraDescriptor.width + 1) / 2),
+                Mathf.Max(1, (cameraDescriptor.height + 1) / 2), format, name, FilterMode.Bilinear);
         }
 
         private static TextureDesc CreateFullDesc(RenderTextureDescriptor cameraDescriptor, string name)
@@ -381,7 +383,7 @@ namespace Tsukuyomi.Rendering
             int mainLightSlot = Mathf.Clamp(visibleLights.Length - 1, 0, MaxAdditionalLights - 1);
             if (enableMainLightContribution && visibleLights.Length > 0)
             {
-                Anisotropies[mainLightSlot] = settings.Anisotropy;
+                Anisotropies[mainLightSlot] = Mathf.Clamp(settings.Anisotropy, -0.999f, 0.999f);
                 Scatterings[mainLightSlot] = settings.Scattering;
             }
 

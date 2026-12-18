@@ -15,65 +15,33 @@
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/ShaderVariablesVolumetricFog.hlsl"
 //#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PrecomputeRadianceTransfer/EvaluateProbeVolume.hlsl"
 
-// Computes the ray origin, direction, and returns the reconstructed world position for orthographic projection.
-float3 ComputeOrthographicParams(float2 uv, float depth, out float3 ro, out float3 rd)
+// Reconstruct both endpoints so off-axis and orthographic projections use the same UV convention.
+void CalculateRaymarchingParams(float2 uv, uint2 positionSS, out float3 ro, out float3 rd,
+    out float iniOffsetToNearPlane, out float offsetLength, out float3 rdPhase)
 {
-    float4x4 viewMatrix = UNITY_MATRIX_V;
-    float2 ndc = uv * 2.0 - 1.0;
-    
-    rd = normalize(-viewMatrix[2].xyz);
-    float3 rightOffset = normalize(viewMatrix[0].xyz) * (ndc.x * unity_OrthoParams.x);
-    float3 upOffset = normalize(viewMatrix[1].xyz) * (ndc.y * unity_OrthoParams.y);
-    float3 fwdOffset = rd * depth;
-    
-    float3 posWs = GetCameraPositionWS() + fwdOffset + rightOffset + upOffset;
-    ro = posWs - fwdOffset;
-
-    return posWs;
-}
-
-// Calculates the initial raymarching parameters.
-void CalculateRaymarchingParams(float2 uv, uint2 positionSS, out float3 ro, out float3 rd, out float iniOffsetToNearPlane, out float offsetLength, out float3 rdPhase)
-{
-#if defined(SHADER_STAGE_COMPUTE)
     float depth = LoadDownsampledSceneDepth(positionSS);
-#else
-    float depth = SampleDownsampledSceneDepth(uv);
-#endif
-    float3 posWS;
-    
-    UNITY_BRANCH
-    if (unity_OrthoParams.w <= 0)
-    {
-        ro = GetCameraPositionWS();
 #if !UNITY_REVERSED_Z
-        depth = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, depth);
+    depth = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, depth);
 #endif
-        posWS = ComputeWorldSpacePosition(uv, depth, UNITY_MATRIX_I_VP);
-        float3 offset = posWS - ro;
-        offsetLength = length(offset);
-        rd = offset / offsetLength;
-        rdPhase = rd;
-        
-        // In perspective, ray direction should vary in length depending on which fragment we are at.
-        float3 camFwd = normalize(-UNITY_MATRIX_V[2].xyz);
-        float cos = dot(camFwd, rd);
-        float fragElongation = 1.0 / cos;
-        iniOffsetToNearPlane = fragElongation * _ProjectionParams.y;
+    float3 nearWS = ComputeWorldSpacePosition(uv, UNITY_NEAR_CLIP_VALUE, UNITY_MATRIX_I_VP);
+    float3 endWS = ComputeWorldSpacePosition(uv, depth, UNITY_MATRIX_I_VP);
+    if (unity_OrthoParams.w > 0.0)
+    {
+        rd = -UNITY_MATRIX_V[2].xyz;
+        iniOffsetToNearPlane = _ProjectionParams.y;
+        ro = nearWS - rd * iniOffsetToNearPlane;
     }
     else
     {
-        depth = LinearEyeDepthOrthographic(depth);
-        posWS = ComputeOrthographicParams(uv, depth, ro, rd);
-        offsetLength = depth;
-        
-        // Fake the ray direction that will be used to calculate the phase, so we can still use anisotropy in orthographic mode.
-        rdPhase = normalize(posWS - GetCameraPositionWS());
-        iniOffsetToNearPlane = _ProjectionParams.y;
+        ro = GetCameraPositionWS();
+        float3 toNear = nearWS - ro;
+        iniOffsetToNearPlane = length(toNear);
+        rd = toNear / max(iniOffsetToNearPlane, 1e-6);
     }
+    offsetLength = dot(endWS - ro, rd);
+    rdPhase = rd;
 }
 
-// Gets the main light phase function.
 float GetMainLightPhase(float3 rd)
 {
 #if _MAIN_LIGHT_CONTRIBUTION_DISABLED
@@ -86,11 +54,10 @@ float GetMainLightPhase(float3 rd)
 // Gets the fog density at the given world height.
 half GetFogDensity(float posWSy)
 {
-    half t = half(saturate((posWSy - _BaseHeight) / (_MaximumHeight - _BaseHeight)));
-    t = 1.0 - t;
-    t = lerp(t, 0.0, posWSy < _GroundHeight);
-
-    return _Density * t;
+    float height = _MaximumHeight - _BaseHeight;
+    float t = height > 0.0 ? saturate((_MaximumHeight - posWSy) / max(height, 1e-6))
+                           : (posWSy < _BaseHeight ? 1.0 : 0.0);
+    return posWSy < _GroundHeight ? 0.0 : _Density * t;
 }
 
 // Gets the GI evaluation from the probe volume at one raymarch step.
@@ -186,41 +153,36 @@ half4 VolumetricFog(float2 uv, float2 positionCS) // positionCS is actually posi
     float offsetLength;
     float3 rdPhase;
 
+    // The last half-resolution texel can cover a single full-resolution pixel.
+    uv = min(floor(positionCS) * 2.0 + 1.0, _ScaledScreenParams.xy - 0.5) / _ScaledScreenParams.xy;
     CalculateRaymarchingParams(uv, (uint2)positionCS, ro, rd, iniOffsetToNearPlane, offsetLength, rdPhase);
 
-    offsetLength -= iniOffsetToNearPlane;
+    float lengthToMarch = min(offsetLength, _Distance) - iniOffsetToNearPlane;
+    if (!(lengthToMarch > 0.0))
+        return half4(0, 0, 0, 1);
+
     float3 roNearPlane = ro + rd * iniOffsetToNearPlane;
-    float stepLength = (_Distance - iniOffsetToNearPlane) / (float)_MaxSteps;
-    float jitter = stepLength * InterleavedGradientNoise(positionCS, _FrameCount);
-
+    float stepLength = (_Distance - iniOffsetToNearPlane) / max(1, _MaxSteps);
+    float jitter = InterleavedGradientNoise(positionCS, _FrameCount);
     float phaseMainLight = GetMainLightPhase(rdPhase);
-    float minusStepLengthTimesAbsortion = -stepLength * _Absortion;
-                
-    half3 volumetricFogColor = float3(0.0, 0.0, 0.0);
-    half transmittance = 1.0;
-
+    float3 volumetricFogColor = 0.0;
+    float transmittance = 1.0;
     UNITY_LOOP
     for (int i = 0; i < _MaxSteps; ++i)
     {
-        float dist = jitter + i * stepLength;
-        
-        UNITY_BRANCH
-        if (dist >= offsetLength)
+        float start = i * stepLength;
+        float segment = min(stepLength, lengthToMarch - start);
+        if (segment <= 0.0)
             break;
 
-        // We are making the space between the camera position and the near plane "non existant", as if fog did not exist there.
-        // However, it removes a lot of noise when in closed environments with an attenuation that makes the scene darker
-        // and certain combinations of field of view, raymarching resolution and camera near plane.
-        // In those edge cases, it looks so much better, specially when near plane is higher than the minimum (0.01) allowed.
-        float3 currPosWS = roNearPlane + rd * dist;
+        float3 currPosWS = roNearPlane + rd * (start + jitter * segment);
         half density = GetFogDensity(currPosWS.y);
                     
         UNITY_BRANCH
         if (density <= 0.0)
             continue;
 
-        half stepAttenuation = exp(minusStepLengthTimesAbsortion * density);
-        transmittance *= stepAttenuation;
+        transmittance *= exp(-segment * _Absortion * density);
 
         //half3 apvColor = GetProbeVolumeEvaluation(uv, currPosWS, density);
         half3 mainLightColor = GetStepMainLightColor(currPosWS, phaseMainLight, density);
@@ -229,23 +191,15 @@ half4 VolumetricFog(float2 uv, float2 positionCS) // positionCS is actually posi
         // TODO: Additional contributions? Reflection probes, etc...
         //half3 stepColor = apvColor + mainLightColor + additionalLightsColor;
         half3 stepColor = mainLightColor;
-        volumetricFogColor += (stepColor * (transmittance * stepLength));
+        volumetricFogColor += (stepColor * (transmittance * segment));
         
         // Early exit: break out when transmittance reaches low threshold
         UNITY_BRANCH
         if (transmittance < _TransmittanceThreshold)
-        {
-            // Remap transmittance to avoid sudden cutoff artifacts
-            // Smoothly transition from threshold to 0 over remaining distance
-            half remainingSteps = (float)_MaxSteps - (float)i - 1.0;
-            half remapFactor = remainingSteps / (float)_MaxSteps;
-            transmittance = lerp(0.0, _TransmittanceThreshold, remapFactor);
             break;
-        }
     }
 
-    //volumetricFogColor *= GetCurrentExposureMultiplier();
-    return half4(volumetricFogColor, transmittance);
+    return half4(min(volumetricFogColor, 65504.0), transmittance);
 }
 
 #endif

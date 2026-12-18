@@ -71,7 +71,7 @@ namespace Tsukuyomi.Rendering
             TransmittanceThreshold = Resolve(volume?.transmittanceThreshold, profile.VolumeLightTransmittanceThreshold);
         }
 
-        public bool IsActive => Enabled && Distance > 0.0f && GroundHeight < MaximumHeight && Density > 0.0f;
+        public bool IsActive => Enabled && Distance > 0.0f && (!EnableGround || GroundHeight < Mathf.Max(BaseHeight, MaximumHeight)) && Density > 0.0f;
 
         public static TsukuyomiVolumeLightResolvedSettings From(VolumeLightPass profile, TsukuyomiVolumeLightVolume volume)
         {

@@ -33,8 +33,13 @@ Shader "Hidden/DownsampleDepth"
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
 
-                float4 depths = GATHER_RED_TEXTURE2D_X(_CameraDepthTexture, sampler_CameraDepthTexture, input.texcoord);
-                
+                uint2 origin = (uint2)input.positionCS.xy * 2;
+                uint2 edge = (uint2)_ScaledScreenParams.xy - 1;
+                float4 depths = float4(LoadSceneDepth(origin),
+                    LoadSceneDepth(min(origin + uint2(1, 0), edge)),
+                    LoadSceneDepth(min(origin + uint2(0, 1), edge)),
+                    LoadSceneDepth(min(origin + 1, edge)));
+
                 float minDepth = Min3(depths.x, depths.y, min(depths.z, depths.w));
                 float maxDepth = Max3(depths.x, depths.y, max(depths.z, depths.w));
 

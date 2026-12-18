@@ -18,6 +18,11 @@ Shader "Hidden/VolumetricFog"
 
             HLSLPROGRAM
 
+            #pragma target 4.5
+            #pragma multi_compile_local_fragment _ _FOG_ADDITIONAL_SHADOWS
+            #if defined(_FOG_ADDITIONAL_SHADOWS)
+                #define _ADDITIONAL_LIGHT_SHADOWS 1
+            #endif
             #pragma multi_compile_local_fragment _ _FOG_SINGLE_SHADOW _FOG_CASCADE_SHADOW
             #if defined(_FOG_SINGLE_SHADOW)
                 #define _MAIN_LIGHT_SHADOWS 1
@@ -31,13 +36,12 @@ Shader "Hidden/VolumetricFog"
 
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
 
-            #pragma multi_compile _ _ADDITIONAL_LIGHTS
-            #pragma multi_compile _ _ADDITIONAL_LIGHT_SHADOWS
-            // #pragma multi_compile_fragment _ _LIGHT_COOKIES
+            #pragma multi_compile_fragment _ _LIGHT_COOKIES
+            #pragma multi_compile_fragment _ PROBE_VOLUMES_L1 PROBE_VOLUMES_L2
 
             #pragma multi_compile_local_fragment _ _MAIN_LIGHT_CONTRIBUTION_DISABLED
             #pragma multi_compile_local_fragment _ _ADDITIONAL_LIGHTS_CONTRIBUTION_DISABLED
-            //#pragma multi_compile_local_fragment _ _PROBE_VOLUME_CONTRIBUTION_ENABLED
+            #pragma multi_compile_local_fragment _ _PROBE_VOLUME_CONTRIBUTION_ENABLED
 
             #pragma vertex Vert
             #pragma fragment Frag

@@ -10,7 +10,14 @@ namespace Tsukuyomi.Rendering
         public static bool TryGet(Light light, out TsukuyomiVolumetricAdditionalLight volumetricLight)
         {
             volumetricLight = null;
-            return light != null && Lights.TryGetValue(light, out volumetricLight);
+            if (ReferenceEquals(light, null) || !Lights.TryGetValue(light, out volumetricLight))
+                return false;
+            if (light && volumetricLight && volumetricLight.isActiveAndEnabled)
+                return true;
+
+            Lights.Remove(light);
+            volumetricLight = null;
+            return false;
         }
 
         public static void Register(Light light, TsukuyomiVolumetricAdditionalLight volumetricLight)
@@ -23,10 +30,7 @@ namespace Tsukuyomi.Rendering
 
         public static void Unregister(Light light, TsukuyomiVolumetricAdditionalLight volumetricLight)
         {
-            if (light == null || volumetricLight == null)
-                return;
-
-            if (Lights.TryGetValue(light, out TsukuyomiVolumetricAdditionalLight current) && current == volumetricLight)
+            if (!ReferenceEquals(light, null) && Lights.TryGetValue(light, out var current) && ReferenceEquals(current, volumetricLight))
                 Lights.Remove(light);
         }
     }

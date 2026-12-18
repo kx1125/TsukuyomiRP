@@ -7,13 +7,11 @@
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Random.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/VolumeRendering.hlsl"
-//#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/ShaderVariables.hlsl"
 
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/DeclareDownsampledDepthTexture.hlsl"
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/ProjectionUtils.hlsl"
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/VolumetricShadows.hlsl"
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/ShaderVariablesVolumetricFog.hlsl"
-//#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/PrecomputeRadianceTransfer/EvaluateProbeVolume.hlsl"
 
 // Reconstruct both endpoints so off-axis and orthographic projections use the same UV convention.
 void CalculateRaymarchingParams(float2 uv, uint2 positionSS, out float3 ro, out float3 rd,
@@ -47,7 +45,7 @@ float GetMainLightPhase(float3 rd)
 #if _MAIN_LIGHT_CONTRIBUTION_DISABLED
     return 0.0;
 #else
-    return CornetteShanksPhaseFunction(SampleAnisotropy(_CustomAdditionalLightsCount), dot(rd, GetMainLight().direction));
+    return CornetteShanksPhaseFunction(_MainFogLight.x, clamp(dot(rd, GetMainLight().direction), -1.0, 1.0));
 #endif
 }
 
@@ -68,9 +66,13 @@ half3 GetProbeVolumeEvaluation(float2 uv, float3 posWS, half density)
 #if _PROBE_VOLUME_CONTRIBUTION_ENABLED
     // From Unity APV
     #if (UNITY_VERSION >= 202310) && (defined(PROBE_VOLUMES_L1) || defined(PROBE_VOLUMES_L2))
-        float3 diffuseLighting;
-        EvaluateAdaptiveProbeVolume(posWS, uv * _ScreenSize.xy, diffuseLighting);
-        diffuseGI = half3(diffuseLighting) * half(_ProbeVolumeContributionWeight) * density;
+        // A fullscreen ray has no Renderer and hence no per-object unity_LightProbeUsage.
+        if (_EnableProbeVolumes)
+        {
+            float3 diffuseLighting;
+            EvaluateAdaptiveProbeVolume(GetAbsolutePositionWS(posWS), uv * _ScaledScreenParams.xy, diffuseLighting);
+            diffuseGI = half3(diffuseLighting) * half(_ProbeVolumeContributionWeight) * density;
+        }
     #endif
 #endif
  
@@ -78,73 +80,64 @@ half3 GetProbeVolumeEvaluation(float2 uv, float3 posWS, half density)
 }
 
 // Gets the main light color at one raymarch step.
-half3 GetStepMainLightColor(float3 currPosWS, float phaseMainLight, half density)
+float3 GetStepMainLightColor(float3 currPosWS, float phaseMainLight, half density)
 {
 #if _MAIN_LIGHT_CONTRIBUTION_DISABLED
     return float3(0.0, 0.0, 0.0);
 #endif
     Light mainLight = GetMainLight();
-    float4 shadowCoord = TransformWorldToShadowCoord(currPosWS);
-    mainLight.shadowAttenuation = VolumetricMainLightRealtimeShadow(shadowCoord);
+    mainLight.shadowAttenuation = VolumetricMainLightRealtimeShadow(currPosWS);
 #if _LIGHT_COOKIES
     mainLight.color *= SampleMainLightCookie(currPosWS);
 #endif
-    half lightTerm = half(mainLight.shadowAttenuation * phaseMainLight * density * SampleScattering(_CustomAdditionalLightsCount));
+    float lightTerm = mainLight.shadowAttenuation * phaseMainLight * density * _MainFogLight.y;
     return mainLight.color * _Tint * lightTerm;
 }
 
 // Gets the accumulated color from additional lights at one raymarch step.
-half3 GetStepAdditionalLightsColor(float2 uv, float3 currPosWS, float3 rd, half density)
+float3 FogLight(uint index, float3 positionWS, float3 ray, float density, uint count)
 {
-#if _ADDITIONAL_LIGHTS_CONTRIBUTION_DISABLED
-    return half3(0.0, 0.0, 0.0);
+    if (index >= count)
+        return 0.0;
+    float3 fog = _FogLights[index].xyz;
+    if (fog.y <= 0.0)
+        return 0.0;
+
+    Light light = GetAdditionalPerObjectLight(index, positionWS);
+    if (light.distanceAttenuation <= 0.0)
+        return 0.0;
+
+    float4 source = _AdditionalLightsPosition[index];
+    float3 delta = source.xyz - positionWS * source.w;
+    float falloff = fog.z > 0.0 && source.w > 0.0 ? smoothstep(0.0, max(1e-8, fog.z), dot(delta, delta)) : 1.0;
+    float phase = CornetteShanksPhaseFunction(fog.x, clamp(dot(ray, light.direction), -1.0, 1.0));
+    float visibility = VolumetricAdditionalLightRealtimeShadow(index, positionWS, light.direction);
+#if _LIGHT_COOKIES
+    light.color *= SampleAdditionalLightCookie(index, positionWS);
 #endif
+    return light.color * (visibility * light.distanceAttenuation * phase * density * fog.y * falloff * falloff);
+}
+
+float3 GetStepAdditionalLightsColor(float2 uv, float3 currPosWS, float3 rd, half density)
+{
+    float3 result = 0.0;
+#if !defined(_ADDITIONAL_LIGHTS_CONTRIBUTION_DISABLED)
+    uint count = min(_CustomAdditionalLightsCount, (uint)MAX_VISIBLE_LIGHTS);
 #if USE_CLUSTER_LIGHT_LOOP
-    // Forward+ rendering path needs this data before the light loop.
     InputData inputData = (InputData)0;
     inputData.normalizedScreenSpaceUV = uv;
     inputData.positionWS = currPosWS;
+    // ClusterNext skips the prefix occupied by additional directional lights.
+    UNITY_LOOP for (uint i = 0; i < min(count, (uint)URP_FP_DIRECTIONAL_LIGHTS_COUNT); ++i)
+        result += FogLight(i, currPosWS, rd, density, count);
 #endif
-    half3 additionalLightsColor = half3(0.0, 0.0, 0.0);
-                
-    // Loop differently through lights in Forward+ while considering Forward and Deferred too.
-    LIGHT_LOOP_BEGIN(_CustomAdditionalLightsCount)
-        UNITY_BRANCH
-        if (SampleScattering(lightIndex) <= 0.0)
-            continue;
-
-        Light additionalLight = GetAdditionalPerObjectLight(lightIndex, currPosWS);
-        additionalLight.shadowAttenuation = VolumetricAdditionalLightRealtimeShadow(lightIndex, currPosWS, additionalLight.direction);
-#if _LIGHT_COOKIES
-        additionalLight.color *= SampleAdditionalLightCookie(lightIndex, currPosWS);
-#endif
-        // See universal\ShaderLibrary\RealtimeLights.hlsl - GetAdditionalPerObjectLight.
-#if USE_STRUCTURED_BUFFER_FOR_LIGHT_DATA
-        float4 additionalLightPos = _AdditionalLightsBuffer[lightIndex].position;
-#else
-        float4 additionalLightPos = _AdditionalLightsPosition[lightIndex];
-#endif
-        // This is useful for both spotlights and pointlights. For the latter it is specially true when the point light is inside some geometry and casts shadows.
-        // Gradually reduce additional lights scattering to zero at their origin to try to avoid flicker-aliasing.
-        float3 distToPos = additionalLightPos.xyz - currPosWS;
-        float distToPosMagnitudeSq = dot(distToPos, distToPos);
-        float newScattering = smoothstep(0.0, SampleRadiiSq(lightIndex), distToPosMagnitudeSq) ;
-        newScattering *= newScattering;
-        newScattering *= SampleScattering(lightIndex);
-
-        // If directional lights are also considered as additional lights when more than 1 is used, ignore the previous code when it is a directional light.
-        // They store direction in additionalLightPos.xyz and have .w set to 0, while point and spotlights have it set to 1.
-        // newScattering = lerp(1.0, newScattering, additionalLightPos.w);
-    
-        float phase = CornetteShanksPhaseFunction(SampleAnisotropy(lightIndex), dot(rd, additionalLight.direction));
-        half lightTerm = half(additionalLight.shadowAttenuation * additionalLight.distanceAttenuation * phase * density * newScattering);
-        additionalLightsColor += additionalLight.color * lightTerm;
+    LIGHT_LOOP_BEGIN(count)
+        result += FogLight(lightIndex, currPosWS, rd, density, count);
     LIGHT_LOOP_END
-
-    return additionalLightsColor;
+#endif
+    return result;
 }
 
-// Calculates the volumetric fog. Returns the color in the RGB channels and transmittance in alpha.
 half4 VolumetricFog(float2 uv, float2 positionCS) // positionCS is actually positionSS when using ComputeShader.
 {
     float3 ro;
@@ -184,13 +177,9 @@ half4 VolumetricFog(float2 uv, float2 positionCS) // positionCS is actually posi
 
         transmittance *= exp(-segment * _Absortion * density);
 
-        //half3 apvColor = GetProbeVolumeEvaluation(uv, currPosWS, density);
-        half3 mainLightColor = GetStepMainLightColor(currPosWS, phaseMainLight, density);
-        //half3 additionalLightsColor = GetStepAdditionalLightsColor(uv, currPosWS, rd, density);
-        
-        // TODO: Additional contributions? Reflection probes, etc...
-        //half3 stepColor = apvColor + mainLightColor + additionalLightsColor;
-        half3 stepColor = mainLightColor;
+        float3 stepColor = GetStepMainLightColor(currPosWS, phaseMainLight, density);
+        stepColor += GetStepAdditionalLightsColor(uv, currPosWS, rd, density);
+        stepColor += GetProbeVolumeEvaluation(uv, currPosWS, density);
         volumetricFogColor += (stepColor * (transmittance * segment));
         
         // Early exit: break out when transmittance reaches low threshold

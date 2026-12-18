@@ -1,7 +1,6 @@
 using System;
 using UnityEngine;
 using UnityEngine.Rendering;
-using Unity.Collections;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering.RenderGraphModule;
 using UnityEngine.Rendering.Universal;
@@ -88,9 +87,6 @@ namespace Tsukuyomi.Rendering
         private const int VolumetricFogCopyPass = 4;
         private const int MaxAdditionalLights = 256;
 
-        private static readonly float[] Anisotropies = new float[MaxAdditionalLights];
-        private static readonly float[] Scatterings = new float[MaxAdditionalLights];
-        private static readonly float[] RadiiSq = new float[MaxAdditionalLights];
 
         private static readonly int DownsampledCameraDepthTextureId = Shader.PropertyToID("_DownsampledCameraDepthTexture");
         private static readonly int VolumetricFogTextureId = Shader.PropertyToID("_VolumetricFogTexture");
@@ -106,9 +102,8 @@ namespace Tsukuyomi.Rendering
         private static readonly int TintId = Shader.PropertyToID("_Tint");
         private static readonly int MaxStepsId = Shader.PropertyToID("_MaxSteps");
         private static readonly int TransmittanceThresholdId = Shader.PropertyToID("_TransmittanceThreshold");
-        private static readonly int AnisotropiesArrayId = Shader.PropertyToID("_Anisotropies");
-        private static readonly int ScatteringsArrayId = Shader.PropertyToID("_Scatterings");
-        private static readonly int RadiiSqArrayId = Shader.PropertyToID("_RadiiSq");
+        private static readonly int MainFogLightId = Shader.PropertyToID("_MainFogLight");
+        private static readonly int FogLightsId = Shader.PropertyToID("_FogLights");
 
         [Read(BuiltinTexture.CameraDepthTexture)]
         public TextureSlot depth = TextureSlot.Read("Depth", BuiltinTexture.CameraDepthTexture);
@@ -187,7 +182,8 @@ namespace Tsukuyomi.Rendering
             public Material VolumetricFogMaterial;
             public Material DownsampleDepthMaterial;
             public TsukuyomiVolumeLightResolvedSettings Settings;
-            public NativeArray<VisibleLight> VisibleLights;
+            public Vector4[] FogLights;
+            public bool AdditionalShadows;
             public int MainLightIndex;
             public int AdditionalLightsCount;
             public int Width;
@@ -219,9 +215,8 @@ namespace Tsukuyomi.Rendering
             passData.VolumetricFogMaterial = _volumetricFogMaterial;
             passData.DownsampleDepthMaterial = _downsampleDepthMaterial;
             passData.Settings = _settings;
-            passData.VisibleLights = context.LightData.visibleLights;
             passData.MainLightIndex = context.LightData.mainLightIndex;
-            passData.AdditionalLightsCount = context.LightData.additionalLightsCount;
+            CaptureFogLights(passData, context.LightData);
             passData.Width = cameraDescriptor.width;
             passData.Height = cameraDescriptor.height;
 
@@ -242,6 +237,11 @@ namespace Tsukuyomi.Rendering
                 node.Builder.UseTexture(mainShadow, AccessFlags.Read);
                 passData.ShadowCascades = shadowData.mainLightShadowCascadesCount;
             }
+
+            var additionalShadow = context.FrameData.Get<UniversalResourceData>().additionalShadowsTexture;
+            passData.AdditionalShadows &= shadowData.supportsAdditionalLightShadows && additionalShadow.IsValid();
+            if (passData.AdditionalShadows)
+                node.Builder.UseTexture(additionalShadow, AccessFlags.Read);
 
             passData.CameraDepth = cameraDepth;
             passData.CameraColor = cameraColor;
@@ -268,7 +268,7 @@ namespace Tsukuyomi.Rendering
 
                 using (new ProfilingScope(graphContext.cmd, _raymarchSampler))
                 {
-                    UpdateVolumetricFogMaterialParameters(state.VolumetricFogMaterial, state.Settings, state.MainLightIndex, state.AdditionalLightsCount, state.VisibleLights);
+                    UpdateVolumetricFogMaterialParameters(state);
                     graphContext.cmd.SetRenderTarget(state.VolumetricFog, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
                     graphContext.cmd.SetViewport(halfViewport);
                     Blitter.BlitTexture(graphContext.cmd, state.DownsampledDepth, Vector2.one, state.VolumetricFogMaterial, VolumetricFogRenderPass);
@@ -334,25 +334,59 @@ namespace Tsukuyomi.Rendering
                 cameraDescriptor.graphicsFormat, name, FilterMode.Bilinear);
         }
 
-        private static void UpdateVolumetricFogMaterialParameters(
-            Material volumetricFogMaterial,
-            TsukuyomiVolumeLightResolvedSettings settings,
-            int mainLightIndex,
-            int additionalLightsCount,
-            NativeArray<VisibleLight> visibleLights)
+        // RenderGraph pools the pass data. Each scheduled camera gets its own immutable light snapshot.
+        private static void CaptureFogLights(RenderData state, UniversalLightData data)
         {
-            bool enableMainLightContribution = settings.EnableMainLightContribution && settings.Scattering > 0.0f && mainLightIndex > -1;
-            bool enableAdditionalLightsContribution = settings.EnableAdditionalLightsContribution && additionalLightsCount > 0;
+            state.AdditionalLightsCount = 0;
+            state.AdditionalShadows = false;
+            if (!state.Settings.EnableAdditionalLightsContribution || data.additionalLightsCount == 0)
+                return;
+
+            int capacity = Mathf.Min(MaxAdditionalLights, UniversalRenderPipeline.maxVisibleAdditionalLights);
+            int limit = Mathf.Min(capacity, data.additionalLightsCount);
+            var lights = data.visibleLights;
+            int slot = 0;
+            for (int i = 0; i < lights.Length && slot < limit; ++i)
+            {
+                if (i == data.mainLightIndex)
+                    continue;
+
+                // Match ForwardLights, including lights without a scattering component.
+                Light light = lights[i].light;
+                if (TsukuyomiVolumetricLightManager.TryGet(light, out var fog) && fog.Scattering > 0f)
+                {
+                    state.FogLights ??= new Vector4[capacity];
+                    // Only clear gaps up to the last active slot. Higher entries are never read.
+                    Array.Clear(state.FogLights, state.AdditionalLightsCount, slot - state.AdditionalLightsCount);
+                    state.FogLights[slot] = new Vector4(Mathf.Clamp(fog.Anisotropy, -0.999f, 0.999f),
+                        fog.Scattering, fog.Radius * fog.Radius, 0f);
+                    state.AdditionalLightsCount = slot + 1;
+                    state.AdditionalShadows |= light.shadows != LightShadows.None && light.shadowStrength > 0f;
+                }
+                ++slot;
+            }
+        }
+
+        private static void UpdateVolumetricFogMaterialParameters(RenderData state)
+        {
+            Material volumetricFogMaterial = state.VolumetricFogMaterial;
+            var settings = state.Settings;
+            bool enableMainLightContribution = settings.EnableMainLightContribution && settings.Scattering > 0f && state.MainLightIndex >= 0;
+            bool enableAdditionalLightsContribution = state.AdditionalLightsCount > 0;
             bool enableProbeVolumeContribution = settings.EnableProbeVolumeContribution && settings.ProbeVolumeContributionWeight > 0.0f;
 
             SetKeyword(volumetricFogMaterial, "_PROBE_VOLUME_CONTRIBUTION_ENABLED", enableProbeVolumeContribution);
             SetKeyword(volumetricFogMaterial, "_MAIN_LIGHT_CONTRIBUTION_DISABLED", !enableMainLightContribution);
             SetKeyword(volumetricFogMaterial, "_ADDITIONAL_LIGHTS_CONTRIBUTION_DISABLED", !enableAdditionalLightsContribution);
 
-            UpdateLightsParameters(volumetricFogMaterial, settings, enableMainLightContribution, enableAdditionalLightsContribution, mainLightIndex, visibleLights);
+            SetKeyword(volumetricFogMaterial, "_FOG_ADDITIONAL_SHADOWS", state.AdditionalShadows);
+            volumetricFogMaterial.SetVector(MainFogLightId,
+                new Vector4(Mathf.Clamp(settings.Anisotropy, -0.999f, 0.999f), settings.Scattering, 0f, 0f));
+            if (enableAdditionalLightsContribution)
+                volumetricFogMaterial.SetVectorArray(FogLightsId, state.FogLights);
 
             volumetricFogMaterial.SetInteger(FrameCountId, Time.renderedFrameCount % 64);
-            volumetricFogMaterial.SetInteger(CustomAdditionalLightsCountId, additionalLightsCount);
+            volumetricFogMaterial.SetInteger(CustomAdditionalLightsCountId, state.AdditionalLightsCount);
             volumetricFogMaterial.SetFloat(DistanceId, Mathf.Max(0.0f, settings.Distance));
             volumetricFogMaterial.SetFloat(BaseHeightId, settings.BaseHeight);
             volumetricFogMaterial.SetFloat(MaximumHeightId, Mathf.Max(settings.BaseHeight, settings.MaximumHeight));
@@ -363,62 +397,6 @@ namespace Tsukuyomi.Rendering
             volumetricFogMaterial.SetColor(TintId, settings.Tint);
             volumetricFogMaterial.SetInteger(MaxStepsId, Mathf.Clamp(settings.MaxSteps, 8, 256));
             volumetricFogMaterial.SetFloat(TransmittanceThresholdId, Mathf.Clamp(settings.TransmittanceThreshold, 0.0f, 0.1f));
-        }
-
-        private static void UpdateLightsParameters(
-            Material volumetricFogMaterial,
-            TsukuyomiVolumeLightResolvedSettings settings,
-            bool enableMainLightContribution,
-            bool enableAdditionalLightsContribution,
-            int mainLightIndex,
-            NativeArray<VisibleLight> visibleLights)
-        {
-            for (int i = 0; i < MaxAdditionalLights; i++)
-            {
-                Anisotropies[i] = 0.0f;
-                Scatterings[i] = 0.0f;
-                RadiiSq[i] = 0.0f;
-            }
-
-            int mainLightSlot = Mathf.Clamp(visibleLights.Length - 1, 0, MaxAdditionalLights - 1);
-            if (enableMainLightContribution && visibleLights.Length > 0)
-            {
-                Anisotropies[mainLightSlot] = Mathf.Clamp(settings.Anisotropy, -0.999f, 0.999f);
-                Scatterings[mainLightSlot] = settings.Scattering;
-            }
-
-            if (enableAdditionalLightsContribution)
-            {
-                int additionalLightIndex = 0;
-                for (int i = 0; i < visibleLights.Length && additionalLightIndex < MaxAdditionalLights; i++)
-                {
-                    if (i == mainLightIndex)
-                        continue;
-
-                    float anisotropy = 0.0f;
-                    float scattering = 0.0f;
-                    float radius = 0.0f;
-
-                    if (TsukuyomiVolumetricLightManager.TryGet(visibleLights[i].light, out TsukuyomiVolumetricAdditionalLight volumetricLight)
-                        && volumetricLight.isActiveAndEnabled)
-                    {
-                        anisotropy = volumetricLight.Anisotropy;
-                        scattering = volumetricLight.Scattering;
-                        radius = volumetricLight.Radius;
-                    }
-
-                    Anisotropies[additionalLightIndex] = anisotropy;
-                    Scatterings[additionalLightIndex] = scattering;
-                    RadiiSq[additionalLightIndex++] = radius * radius;
-                }
-            }
-
-            if (enableMainLightContribution || enableAdditionalLightsContribution)
-            {
-                volumetricFogMaterial.SetFloatArray(AnisotropiesArrayId, Anisotropies);
-                volumetricFogMaterial.SetFloatArray(ScatteringsArrayId, Scatterings);
-                volumetricFogMaterial.SetFloatArray(RadiiSqArrayId, RadiiSq);
-            }
         }
 
         private static void SetKeyword(Material material, string keyword, bool enabled)

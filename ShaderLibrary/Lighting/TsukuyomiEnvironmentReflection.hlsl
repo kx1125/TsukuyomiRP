@@ -9,23 +9,32 @@ SAMPLER(sampler_TsukuyomiPlanarReflectionTexture);
 float4 _TsukuyomiPlanarReflectionTexelSize;
 float _TsukuyomiPlanarReflectionEnabled;
 
+bool TsukuyomiHasPlanarReflection()
+{
+#if defined(_TSUKUYOMI_PLANAR_REFLECTION) && !defined(_ENVIRONMENTREFLECTIONS_OFF)
+    return _TsukuyomiPlanarReflectionEnabled > 0.5 && all(_TsukuyomiPlanarReflectionTexelSize.zw > 0);
+#else
+    return false;
+#endif
+}
+
+half3 TsukuyomiSamplePlanarReflection(float2 uv, half roughness)
+{
+    float size = max(_TsukuyomiPlanarReflectionTexelSize.z, _TsukuyomiPlanarReflectionTexelSize.w);
+    uint lastMip = (uint)floor(log2(max(size, 1.0)));
+    half mip = PerceptualRoughnessToMipmapLevel(saturate(roughness), lastMip);
+    // Planar and SSR both contain pre-exposed camera radiance. Return lighting-space RGB.
+    return SAMPLE_TEXTURE2D_LOD(_TsukuyomiPlanarReflectionTexture,
+        sampler_TsukuyomiPlanarReflectionTexture, saturate(uv), mip).rgb * GetInvPreExposureMultiplier();
+}
+
 half3 TsukuyomiGlossyEnvironmentReflection(half3 reflectVector, float3 positionWS,
     half perceptualRoughness, half occlusion, float2 normalizedScreenSpaceUV)
 {
 #if defined(_TSUKUYOMI_PLANAR_REFLECTION) && !defined(_ENVIRONMENTREFLECTIONS_OFF)
-    if (_TsukuyomiPlanarReflectionEnabled > 0.5)
-    {
-        float maxDimension = max(_TsukuyomiPlanarReflectionTexelSize.z, _TsukuyomiPlanarReflectionTexelSize.w);
-        uint maxMipLevel = (uint)max(0.0, floor(log2(max(maxDimension, 1.0))));
-        half mip = PerceptualRoughnessToMipmapLevel(perceptualRoughness, maxMipLevel);
-        half3 reflection = SAMPLE_TEXTURE2D_LOD(
-            _TsukuyomiPlanarReflectionTexture,
-            sampler_TsukuyomiPlanarReflectionTexture,
-            saturate(normalizedScreenSpaceUV),
-            mip).rgb;
-        // Planar color was written by the reflected camera's forward passes.
-        return reflection * (occlusion * GetInvPreExposureMultiplier());
-    }
+    UNITY_BRANCH
+    if (TsukuyomiHasPlanarReflection())
+        return TsukuyomiSamplePlanarReflection(normalizedScreenSpaceUV, perceptualRoughness) * occlusion;
 #endif
 
     return GlossyEnvironmentReflection(

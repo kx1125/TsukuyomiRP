@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using Unity.Profiling;
 using UnityEngine.Rendering;
 using System.Collections.Generic;
 using UnityEngine.Experimental.Rendering;
@@ -30,6 +31,9 @@ namespace Tsukuyomi.Rendering
         private readonly PlanarReceiver _receiver = new();
         public TsukuyomiPlanarReflectionPass(PlanarReflectionPass settings) => _defaults = settings;
         private bool _recorded;
+        private static readonly ProfilerMarker Selection = new(ProfilerCategory.Render, "Tsukuyomi.Planar.Receiver");
+        private static readonly ProfilerMarker Culling = new(ProfilerCategory.Render, "Tsukuyomi.Planar.Cull");
+        private static readonly ProfilerMarker Lists = new(ProfilerCategory.Render, "Tsukuyomi.Planar.RendererList");
 
         public override void Build(PassPlanBuilder plan)
         {
@@ -37,6 +41,37 @@ namespace Tsukuyomi.Rendering
             const RenderPassEvent stage = RenderPassEvent.BeforeRenderingPrePasses - 1;
             var draw = plan.Add(this, stage);
             plan.After(plan.AddNative(new RestoreCamera(this), stage, () => _configured), draw);
+            plan.After(plan.AddNative(new ReleaseReflection(this), RenderPassEvent.AfterRenderingTransparents,
+                () => _configured), draw);
+        }
+
+        private sealed class ReleaseReflection : ScriptableRenderPass
+        {
+            private readonly TsukuyomiPlanarReflectionPass _owner;
+            internal ReleaseReflection(TsukuyomiPlanarReflectionPass owner) => _owner = owner;
+            private sealed class CleanupData { }
+
+            public override void RecordRenderGraph(RenderGraph graph, ContextContainer frame)
+            {
+                if (!_owner._recorded) return;
+                using var builder = graph.AddRasterRenderPass<CleanupData>("Tsukuyomi Release Planar Globals", out _);
+                ResetTextures(graph, builder);
+                builder.AllowGlobalStateModification(true);
+                builder.AllowPassCulling(false);
+                builder.SetRenderFunc(static (CleanupData _, RasterGraphContext ctx) =>
+                {
+                    ctx.cmd.SetGlobalInt(EnabledId, 0);
+                    ctx.cmd.SetGlobalVector(TexelSizeId, Vector4.zero);
+                });
+            }
+        }
+
+        private static void ResetTextures(RenderGraph graph, IRasterRenderGraphBuilder builder)
+        {
+            TextureHandle black = graph.defaultResources.blackTexture;
+            builder.SetGlobalTextureAfterPass(black, TextureId);
+            builder.SetGlobalTextureAfterPass(black, LegacyCorrectTextureId);
+            builder.SetGlobalTextureAfterPass(black, LegacyMisspelledTextureId);
         }
 
         private sealed class RestoreCamera : ScriptableRenderPass
@@ -54,6 +89,7 @@ namespace Tsukuyomi.Rendering
 
         public void BeforeCull(in CameraData data, ResourceHub resources)
         {
+            using var selection = Selection.Auto();
             _recorded = false;
             _configured = data.camera && !data.isPreviewCamera && data.cameraType != CameraType.Reflection
                 && data.renderType == CameraRenderType.Base && Configure(_defaults, data.camera, resources);
@@ -126,6 +162,7 @@ namespace Tsukuyomi.Rendering
         public static void ClearGlobals()
         {
             Shader.SetGlobalInt(EnabledId, 0);
+            Shader.SetGlobalVector(TexelSizeId, Vector4.zero);
         }
 
         private sealed class RenderData
@@ -137,6 +174,7 @@ namespace Tsukuyomi.Rendering
             public UniversalLightData Lights;
             public RenderingMode Mode;
             public bool InvertCulling;
+            public bool DrawGeometry;
             public Matrix4x4 ReflectionView;
             public Matrix4x4 SkyboxProjection;
             public Matrix4x4 ReflectionProjection;
@@ -167,6 +205,16 @@ namespace Tsukuyomi.Rendering
                 RecordClear(context);
                 return;
             }
+            GraphicsFormat colorFormat = GetColorFormat(cameraDescriptor.graphicsFormat);
+            GraphicsFormat depthFormat = GetDepthFormat();
+            int limit = SystemInfo.maxTextureSize;
+            if (colorFormat == GraphicsFormat.None || depthFormat == GraphicsFormat.None ||
+                cameraDescriptor.width * _renderTextureScale > limit || cameraDescriptor.height * _renderTextureScale > limit)
+            {
+                RecordClear(context);
+                return;
+            }
+
             int width = Mathf.Max(1, Mathf.RoundToInt(cameraDescriptor.width * _renderTextureScale));
             int height = Mathf.Max(1, Mathf.RoundToInt(cameraDescriptor.height * _renderTextureScale));
 
@@ -209,39 +257,48 @@ namespace Tsukuyomi.Rendering
             cullingParameters.origin = reflectedCameraPosition;
             cullingParameters.cullingMask = unchecked((uint)_layerMask);
 
-            CullContextData cullContext = context.FrameData.Get<CullContextData>();
-            CullingResults reflectionCullResults = cullContext.Cull(ref cullingParameters);
-
             UniversalRenderingData renderingData = context.FrameData.Get<UniversalRenderingData>();
-            DrawingSettings drawingSettings = RenderingUtils.CreateDrawingSettings(
-                _shaderTagIds,
-                renderingData,
-                context.CameraData,
-                context.LightData,
-                SortingCriteria.CommonOpaque);
+            RendererListHandle rendererList = default;
+            passData.DrawGeometry = _layerMask != 0;
+            if (passData.DrawGeometry)
+            {
+                CullContextData cullContext = context.FrameData.Get<CullContextData>();
+                CullingResults reflectionCullResults;
+                using (Culling.Auto())
+                    reflectionCullResults = cullContext.Cull(ref cullingParameters);
 
-            SortingSettings sortingSettings = drawingSettings.sortingSettings;
-            sortingSettings.criteria = SortingCriteria.CommonOpaque;
-            sortingSettings.worldToCameraMatrix = reflectionView;
-            sortingSettings.cameraPosition = reflectedCameraPosition;
-            drawingSettings.sortingSettings = sortingSettings;
+                using var lists = Lists.Auto();
 
-            FilteringSettings filteringSettings = new(RenderQueueRange.opaque, _layerMask);
-            RendererListHandle rendererList = context.RenderGraph.CreateRendererList(
-                new RendererListParams(reflectionCullResults, drawingSettings, filteringSettings));
+                DrawingSettings drawingSettings = RenderingUtils.CreateDrawingSettings(
+                    _shaderTagIds,
+                    renderingData,
+                    context.CameraData,
+                    context.LightData,
+                    SortingCriteria.CommonOpaque);
+
+                SortingSettings sortingSettings = drawingSettings.sortingSettings;
+                sortingSettings.criteria = SortingCriteria.CommonOpaque;
+                sortingSettings.worldToCameraMatrix = reflectionView;
+                sortingSettings.cameraPosition = reflectedCameraPosition;
+                drawingSettings.sortingSettings = sortingSettings;
+
+                FilteringSettings filteringSettings = new(RenderQueueRange.opaque, _layerMask);
+                rendererList = context.RenderGraph.CreateRendererList(
+                    new RendererListParams(reflectionCullResults, drawingSettings, filteringSettings));
+            }
             RendererListHandle skyboxRendererList = context.RenderGraph.CreateSkyboxRendererList(
                 camera,
                 skyboxProjection,
                 reflectionView);
 
-            TextureHandle reflectionColor = context.RenderGraph.CreateTexture(CreateColorDesc(cameraDescriptor, width, height));
-            TextureHandle reflectionDepth = context.RenderGraph.CreateTexture(CreateDepthDesc(width, height));
+            TextureHandle reflectionColor = context.RenderGraph.CreateTexture(CreateColorDesc(colorFormat, width, height));
+            TextureHandle reflectionDepth = context.RenderGraph.CreateTexture(CreateDepthDesc(depthFormat, width, height));
 
             context.Builder.UseAllGlobalTextures(true);
             context.Builder.SetRenderAttachment(reflectionColor, 0, AccessFlags.Write);
             context.Builder.SetRenderAttachmentDepth(reflectionDepth, AccessFlags.Write);
             context.Builder.UseRendererList(skyboxRendererList);
-            context.Builder.UseRendererList(rendererList);
+            if (passData.DrawGeometry) context.Builder.UseRendererList(rendererList);
             context.Builder.AllowGlobalStateModification(true);
             context.Builder.AllowPassCulling(false);
             context.Builder.SetGlobalTextureAfterPass(reflectionColor, TextureId);
@@ -249,10 +306,8 @@ namespace Tsukuyomi.Rendering
             context.Builder.SetGlobalTextureAfterPass(reflectionColor, LegacyMisspelledTextureId);
 
             UniversalResourceData resourceData = context.FrameData.Get<UniversalResourceData>();
-            if (resourceData.mainShadowsTexture.IsValid())
+            if (passData.DrawGeometry && resourceData.mainShadowsTexture.IsValid())
                 context.Builder.UseTexture(resourceData.mainShadowsTexture, AccessFlags.Read);
-            if (resourceData.additionalShadowsTexture.IsValid())
-                context.Builder.UseTexture(resourceData.additionalShadowsTexture, AccessFlags.Read);
 
             passData.Target = reflectionColor;
             passData.Camera = context.CameraData;
@@ -287,8 +342,11 @@ namespace Tsukuyomi.Rendering
                 TsukuyomiCameraBridge.SetMirrorMatrices(cmd, state.ReflectionView, state.SkyboxProjection, flipped);
                 cmd.SetInvertCulling(!state.InvertCulling);
                 cmd.DrawRendererList(state.SkyboxRendererList);
-                TsukuyomiCameraBridge.SetMirrorMatrices(cmd, state.ReflectionView, state.ReflectionProjection, flipped);
-                cmd.DrawRendererList(state.RendererList);
+                if (state.DrawGeometry)
+                {
+                    TsukuyomiCameraBridge.SetMirrorMatrices(cmd, state.ReflectionView, state.ReflectionProjection, flipped);
+                    cmd.DrawRendererList(state.RendererList);
+                }
                 cmd.SetInvertCulling(state.InvertCulling);
                 TsukuyomiCameraBridge.SetMirrorLighting(cmd, state.Camera, state.Lights, state.Mode, false);
                 cmd.SetViewport(state.CameraViewport);
@@ -301,9 +359,11 @@ namespace Tsukuyomi.Rendering
         {
             context.Builder.AllowGlobalStateModification(true);
             context.Builder.AllowPassCulling(false);
+            ResetTextures(context.RenderGraph, context.Builder);
             context.SetRenderFunc(static (data, graphContext) =>
             {
                 graphContext.cmd.SetGlobalInt(EnabledId, 0);
+                graphContext.cmd.SetGlobalVector(TexelSizeId, Vector4.zero);
             });
         }
 
@@ -317,16 +377,19 @@ namespace Tsukuyomi.Rendering
             _shaderTagIds.Add(new ShaderTagId("SRPDefaultUnlit"));
         }
 
-        private static TextureDesc CreateColorDesc(RenderTextureDescriptor cameraDescriptor, int width, int height)
+        private static GraphicsFormat GetColorFormat(GraphicsFormat preferred)
         {
-            GraphicsFormat format = cameraDescriptor.graphicsFormat;
-            if (format == GraphicsFormat.None || !SystemInfo.IsFormatSupported(format, GraphicsFormatUsage.Render))
-            {
-                format = SystemInfo.IsFormatSupported(GraphicsFormat.R16G16B16A16_SFloat, GraphicsFormatUsage.Render)
-                    ? GraphicsFormat.R16G16B16A16_SFloat
-                    : GraphicsFormat.R8G8B8A8_UNorm;
-            }
+            const GraphicsFormatUsage usage = GraphicsFormatUsage.Render | GraphicsFormatUsage.Sample | GraphicsFormatUsage.Linear;
+            if (preferred != GraphicsFormat.None && SystemInfo.IsFormatSupported(preferred, usage))
+                return preferred;
+            if (SystemInfo.IsFormatSupported(GraphicsFormat.R16G16B16A16_SFloat, usage))
+                return GraphicsFormat.R16G16B16A16_SFloat;
+            return SystemInfo.IsFormatSupported(GraphicsFormat.R8G8B8A8_UNorm, usage)
+                ? GraphicsFormat.R8G8B8A8_UNorm : GraphicsFormat.None;
+        }
 
+        private static TextureDesc CreateColorDesc(GraphicsFormat format, int width, int height)
+        {
             RenderTextureDescriptor descriptor = new(width, height, format, GraphicsFormat.None)
             {
                 msaaSamples = 1,
@@ -346,9 +409,9 @@ namespace Tsukuyomi.Rendering
             };
         }
 
-        private static TextureDesc CreateDepthDesc(int width, int height)
+        private static TextureDesc CreateDepthDesc(GraphicsFormat format, int width, int height)
         {
-            RenderTextureDescriptor descriptor = new(width, height, GraphicsFormat.None, GetDepthFormat())
+            RenderTextureDescriptor descriptor = new(width, height, GraphicsFormat.None, format)
             {
                 msaaSamples = 1
             };
@@ -369,7 +432,8 @@ namespace Tsukuyomi.Rendering
                 return GraphicsFormat.D24_UNorm_S8_UInt;
             if (SystemInfo.IsFormatSupported(GraphicsFormat.D32_SFloat, GraphicsFormatUsage.Render))
                 return GraphicsFormat.D32_SFloat;
-            return GraphicsFormat.D16_UNorm;
+            return SystemInfo.IsFormatSupported(GraphicsFormat.D16_UNorm, GraphicsFormatUsage.Render)
+                ? GraphicsFormat.D16_UNorm : GraphicsFormat.None;
         }
 
         private static Matrix4x4 CalculateReflectionMatrix(Vector3 normal, Vector3 position)

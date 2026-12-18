@@ -8,10 +8,7 @@
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/ProjectionUtils.hlsl"
 
-TEXTURE2D(_TsukuyomiPlanarReflectionTexture);
-SAMPLER(sampler_TsukuyomiPlanarReflectionTexture);
-float4 _TsukuyomiPlanarReflectionTexelSize;
-float _TsukuyomiPlanarReflectionEnabled;
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiEnvironmentReflection.hlsl"
 
 struct WaterAttributes
 {
@@ -87,19 +84,12 @@ WaterVaryings WaterForwardVertex(WaterAttributes input)
 half3 WaterSampleReflection(float2 screenUv, half3 normalWS, half3 viewDirWS, float3 positionWS)
 {
     half3 reflectVector = reflect(-viewDirWS, normalWS);
-    half3 reflection = GlossyEnvironmentReflection(
-        reflectVector, positionWS, _ReflectionRoughness, 1.0h, screenUv);
 #if defined(_TSUKUYOMI_PLANAR_REFLECTION) && !defined(_ENVIRONMENTREFLECTIONS_OFF)
-    if (_TsukuyomiPlanarReflectionEnabled > 0.5)
-    {
-        float maxDimension = max(_TsukuyomiPlanarReflectionTexelSize.z, _TsukuyomiPlanarReflectionTexelSize.w);
-        half mip = PerceptualRoughnessToMipmapLevel(_ReflectionRoughness, (uint)floor(log2(max(maxDimension, 1.0))));
-        //half2 normalVS = TransformWorldToViewDir(normalWS, true).xy;
-        reflection = SAMPLE_TEXTURE2D_LOD(_TsukuyomiPlanarReflectionTexture, sampler_TsukuyomiPlanarReflectionTexture,
-            saturate(screenUv + normalWS.xz * _ReflectDistortion), mip).rgb;
-    }
+    UNITY_BRANCH
+    if (TsukuyomiHasPlanarReflection())
+        return TsukuyomiSamplePlanarReflection(screenUv + normalWS.xz * _ReflectDistortion, _ReflectionRoughness);
 #endif
-    return reflection;
+    return GlossyEnvironmentReflection(reflectVector, positionWS, _ReflectionRoughness, 1.0h, screenUv);
 }
 
 half4 WaterForwardFragment(WaterVaryings input) : SV_Target
@@ -131,7 +121,7 @@ half4 WaterForwardFragment(WaterVaryings input) : SV_Target
     half2 normalVS = TransformWorldToViewDir(normalWS, true).xy;
     half refractionFade = saturate(thickness / max(_RefractionDepth, 0.001h));
     half2 refractedUv = saturate(screenUv + normalVS * _RefractionStrength * refractionFade);
-    half3 refractedScene = SampleSceneColor(refractedUv);
+    half3 refractedScene = SampleSceneColor(refractedUv) * GetInvPreExposureMultiplier();
     half3 transmittance = exp(-max(_Absorption.rgb, 0.0h) * thickness);
     half3 waterTint = lerp(_WaterColor.rgb, _WaterColorDeep.rgb, depth01);
     half3 transmission = refractedScene * transmittance + waterTint * (1.0h - transmittance) * _ScatteringStrength;
@@ -143,7 +133,6 @@ half4 WaterForwardFragment(WaterVaryings input) : SV_Target
     fresnelBase = smoothstep(_FresnelRange - fresnelFade, _FresnelRange + fresnelFade, fresnelBase);
     half fresnel = lerp(_FresnelF0, 1.0h, fresnelBase);
     half3 waterColor = lerp(transmission, reflection, saturate(fresnel));
-    //return half4(waterColor, 1);
 
     Light mainLight = GetMainLight(input.shadowCoord);
 #if !defined(_SPECULARHIGHLIGHTS_OFF)
@@ -172,7 +161,7 @@ half4 WaterForwardFragment(WaterVaryings input) : SV_Target
     waterColor += caustics * (1.0h - depth01) * _CausticsIndensity * _CausticsCol.rgb;
 #endif
 
-    return half4(MixFog(waterColor, input.fogCoord), 1.0h);
+    return half4(ClampExposed(GetPreExposureMultiplier() * MixFog(waterColor, input.fogCoord)), 1.0h);
 }
 
 #endif

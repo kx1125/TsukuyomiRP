@@ -130,7 +130,7 @@ half3 ToonGlobalIllumination(ToonBRDFData brdfData, half3 bakedGI, TsukuyomiBRDF
     half3 indirectSpecular;
 #if defined(_TSUKUYOMI_PLANAR_REFLECTION) || (defined(_SCREEN_SPACE_REFLECTION) && !defined(_SCREENSPACEREFLECTIONS_OFF))
     // Keep the authored lat-long map whenever no reflection provider is active.
-    bool useProvider = _TsukuyomiPlanarReflectionEnabled > 0.5;
+    bool useProvider = TsukuyomiHasPlanarReflection();
 #if defined(_SCREEN_SPACE_REFLECTION) && !defined(_SCREENSPACEREFLECTIONS_OFF)
     useProvider = true;
 #endif

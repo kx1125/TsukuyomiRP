@@ -14,6 +14,8 @@
     #define _DEFERRED_RENDERING_PATH 0
 #endif
 
+float4 _ContactSize;
+float4x4 _ContactInvVP;
 TEXTURE2D(_DepthTexture);
 
 #if !_DEFERRED_RENDERING_PATH && defined(BILATERAL_ROUGHNESS)
@@ -78,8 +80,10 @@ BilateralData TapBilateralData(uint2 coordSS)
 
     if (PLANE_WEIGHT > 0.0)
     {
-        posInput = GetPositionInput(coordSS, _ScreenSize.zw, posInput.deviceDepth, UNITY_MATRIX_I_VP, UNITY_MATRIX_V);
+        posInput = GetPositionInput(coordSS, _ContactSize.zw, posInput.deviceDepth, _ContactInvVP, UNITY_MATRIX_V);
         key.position = posInput.positionWS;
+        if (unity_OrthoParams.w > 0)
+            key.z01 = abs(dot(UNITY_MATRIX_V[2].xyz, key.position)) * _ProjectionParams.w;
     }
 
     if (NORMAL_WEIGHT > 0.0 || PLANE_WEIGHT > 0.0)

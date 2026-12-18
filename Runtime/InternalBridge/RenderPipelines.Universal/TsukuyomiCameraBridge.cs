@@ -14,6 +14,13 @@ namespace UnityEngine.Rendering.Universal
         internal static Matrix4x4 ShadowInvVP(TextureUVOrigin origin, UniversalCameraData camera)
             => RenderingUtils.ComputeInverseViewProjectionMatrix(origin, camera);
 
+        internal static Matrix4x4 ContactVP(TextureUVOrigin origin, UniversalCameraData camera)
+        {
+            var view = camera.GetViewMatrix();
+            view.m03 = view.m13 = view.m23 = 0;
+            return camera.GetGPUProjectionMatrix(origin == TextureUVOrigin.BottomLeft) * view;
+        }
+
         internal static int InverseVPId => ShaderPropertyId.inverseViewAndProjectionMatrix;
 
         internal static bool HistoryReset(UniversalCameraData data)

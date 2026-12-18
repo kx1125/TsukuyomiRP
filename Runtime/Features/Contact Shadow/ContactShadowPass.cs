@@ -112,21 +112,26 @@ namespace Tsukuyomi.Rendering
 
             _settings = TsukuyomiContactShadowResolvedSettings.From(profile, volume);
 
-            if (!_settings.Enabled)
+            if (!_settings.Enabled || _settings.Length <= 0 || _settings.MaxDistance <= _settings.MinDistance)
                 return false;
+            if (!SystemInfo.supportsComputeShaders || Format(false) == GraphicsFormat.None)
+            {
+                Debug.LogWarning("Tsukuyomi Contact Shadow requires a sampled single-channel UAV.");
+                return false;
+            }
 
             if (!TsukuyomiRenderPipelineResourcesProvider.TryGet(out TsukuyomiRenderPipelineResources resources))
                 return false;
 
             _computeShader = resources.ContactShadowsComputeShader;
-            if (_computeShader == null)
+            if (!_computeShader || !_computeShader.HasKernel(KernelName))
             {
-                Debug.LogError("Tsukuyomi Contact Shadow requires a ContactShadow compute shader in TsukuyomiRenderPipelineResources.");
+                Debug.LogWarning("Tsukuyomi Contact Shadow requires a ContactShadow compute shader in TsukuyomiRenderPipelineResources.");
                 return false;
             }
 
             _kernel = _computeShader.FindKernel(KernelName);
-            return _kernel >= 0;
+            return _kernel >= 0 && _computeShader.IsSupported(_kernel);
         }
 
         public override bool IsActive(in FrameContext frame)
@@ -136,6 +141,7 @@ namespace Tsukuyomi.Rendering
 
         private sealed class RenderData
         {
+            public UniversalCameraData Camera;
             public TextureHandle DepthTexture;
             public TextureHandle ContactShadowMap;
             public ComputeShader ComputeShader;
@@ -171,11 +177,13 @@ namespace Tsukuyomi.Rendering
             passData.Height = context.CameraData.cameraTargetDescriptor.height;
             passData.Settings = TsukuyomiContactShadowSettings.FromResolved(_settings);
 
+            passData.Camera = context.CameraData;
             passData.DepthTexture = depthTexture;
             passData.ContactShadowMap = contactShadowMap;
 
             context.SetRenderFunc(passData, static (state, graphContext) =>
             {
+                SetGeometry(graphContext, state.ComputeShader, state.Camera, state.DepthTexture, state.Width, state.Height, true);
                 graphContext.cmd.SetComputeVectorParam(state.ComputeShader, ContactShadowParams1Id, state.Settings.Params1);
                 graphContext.cmd.SetComputeVectorParam(state.ComputeShader, ContactShadowParams2Id, state.Settings.Params2);
                 graphContext.cmd.SetComputeVectorParam(state.ComputeShader, ContactShadowParams3Id, state.Settings.Params3);
@@ -185,15 +193,31 @@ namespace Tsukuyomi.Rendering
             }, _profilingSampler);
         }
 
-        internal static TextureDesc CreateContactShadowDesc(RenderTextureDescriptor cameraDescriptor)
-        {
-            GraphicsFormat format = SystemInfo.IsFormatSupported(GraphicsFormat.R8_UNorm, GraphicsFormatUsage.Linear | GraphicsFormatUsage.Render)
-                ? GraphicsFormat.R8_UNorm
-                : GraphicsFormat.B8G8R8A8_UNorm;
+        private static readonly int SizeId = Shader.PropertyToID("_ContactSize");
+        private static readonly int InvVpId = Shader.PropertyToID("_ContactInvVP");
+        private static readonly int VpId = Shader.PropertyToID("_ContactVP");
 
-            return TextureDescriptors.Color2D(cameraDescriptor.width, cameraDescriptor.height,
-                format, randomWrite: true);
+        // Reconstruct in a camera-relative frame. Translation must not affect ray bias or bilateral weights.
+        internal static void SetGeometry(ComputeGraphContext graph, ComputeShader shader, UniversalCameraData camera,
+            TextureHandle depth, int width, int height, bool trace)
+        {
+            var vp = TsukuyomiCameraBridge.ContactVP(graph.GetTextureUVOrigin(depth), camera);
+            graph.cmd.SetComputeVectorParam(shader, SizeId, new Vector4(width, height, 1f / width, 1f / height));
+            graph.cmd.SetComputeMatrixParam(shader, InvVpId, vp.inverse);
+            if (trace) graph.cmd.SetComputeMatrixParam(shader, VpId, vp);
         }
+
+        internal static GraphicsFormat Format(bool denoise)
+        {
+            const GraphicsFormatUsage usage = GraphicsFormatUsage.LoadStore | GraphicsFormatUsage.Sample;
+            if (!denoise && SystemInfo.IsFormatSupported(GraphicsFormat.R8_UNorm, usage))
+                return GraphicsFormat.R8_UNorm;
+            if (SystemInfo.IsFormatSupported(GraphicsFormat.R16_SFloat, usage)) return GraphicsFormat.R16_SFloat;
+            return SystemInfo.IsFormatSupported(GraphicsFormat.R32_SFloat, usage) ? GraphicsFormat.R32_SFloat : GraphicsFormat.None;
+        }
+
+        internal static TextureDesc CreateContactShadowDesc(RenderTextureDescriptor cameraDescriptor)
+            => TextureDescriptors.Color2D(cameraDescriptor.width, cameraDescriptor.height, Format(false), randomWrite: true);
 
         internal readonly struct TsukuyomiContactShadowSettings
         {

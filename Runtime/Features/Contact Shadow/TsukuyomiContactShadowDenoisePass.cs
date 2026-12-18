@@ -14,7 +14,7 @@ namespace Tsukuyomi.Rendering
         private const string VerticalKernelName = "BilateralFilterVSingleDirectional";
 
         private static readonly int DepthTextureId = Shader.PropertyToID("_DepthTexture");
-        private static readonly int NormalBufferTextureId = Shader.PropertyToID("_NormalBufferTexture");
+        private static readonly int NormalBufferTextureId = Shader.PropertyToID("_CameraNormalsTexture");
         private static readonly int DenoiseInputTextureId = Shader.PropertyToID("_DenoiseInputTexture");
         private static readonly int DenoiseOutputTextureRwId = Shader.PropertyToID("_DenoiseOutputTextureRW");
         private static readonly int RaytracingLightAngleId = Shader.PropertyToID("_RaytracingLightAngle");
@@ -66,15 +66,17 @@ namespace Tsukuyomi.Rendering
                 return false;
 
             _computeShader = resources.ContactShadowDenoiserComputeShader;
-            if (_computeShader == null)
+            if (!_computeShader || !_computeShader.HasKernel(HorizontalKernelName) ||
+                !_computeShader.HasKernel(VerticalKernelName) || TsukuyomiContactShadowPass.Format(true) == GraphicsFormat.None)
             {
-                Debug.LogError("Tsukuyomi Contact Shadow spatial denoise requires a denoiser compute shader in TsukuyomiRenderPipelineResources.");
+                Debug.LogWarning("Tsukuyomi Contact Shadow uses the raw map because the bilateral kernels or UAV format are unavailable.");
                 return false;
             }
 
             _horizontalKernel = _computeShader.FindKernel(HorizontalKernelName);
             _verticalKernel = _computeShader.FindKernel(VerticalKernelName);
-            return _horizontalKernel >= 0 && _verticalKernel >= 0;
+            return _horizontalKernel >= 0 && _verticalKernel >= 0 &&
+                _computeShader.IsSupported(_horizontalKernel) && _computeShader.IsSupported(_verticalKernel);
         }
 
         public override bool IsActive(in FrameContext frame)
@@ -90,6 +92,7 @@ namespace Tsukuyomi.Rendering
 
         private sealed class RenderData
         {
+            public UniversalCameraData Camera;
             public TextureHandle DepthTexture;
             public TextureHandle NormalsTexture;
             public TextureHandle NoisyMap;
@@ -123,7 +126,7 @@ namespace Tsukuyomi.Rendering
                 return;
 
             TextureDesc denoiseDesc = CreateDenoiseDesc(context.CameraData.cameraTargetDescriptor);
-            TextureSlot intermediateSlot = TextureSlot.Write(TsukuyomiContactShadowResources.ContactShadowDenoiseIntermediate, denoiseDesc);
+            TextureSlot intermediateSlot = TextureSlot.ReadWrite(TsukuyomiContactShadowResources.ContactShadowDenoiseIntermediate, denoiseDesc);
             TextureSlot outputSlot = TextureSlot.Write(TsukuyomiContactShadowResources.ContactShadowDenoisedMap, denoiseDesc);
             TextureHandle intermediate = context.GetTexture(intermediateSlot);
             TextureHandle output = context.GetTexture(outputSlot);
@@ -145,6 +148,7 @@ namespace Tsukuyomi.Rendering
             passData.CameraFov = context.CameraData.camera.fieldOfView * Mathf.Deg2Rad;
             passData.LightAngle = 2.5f * Mathf.Deg2Rad;
 
+            passData.Camera = context.CameraData;
             passData.DepthTexture = depthTexture;
             passData.NormalsTexture = normalsTexture;
             passData.NoisyMap = noisyMap;
@@ -153,6 +157,8 @@ namespace Tsukuyomi.Rendering
 
             context.SetRenderFunc(passData, static (state, graphContext) =>
             {
+                TsukuyomiContactShadowPass.SetGeometry(graphContext, state.ComputeShader, state.Camera,
+                    state.DepthTexture, state.Width, state.Height, false);
                 int dispatchX = Mathf.CeilToInt(state.Width / (float)TileSize);
                 int dispatchY = Mathf.CeilToInt(state.Height / (float)TileSize);
 
@@ -176,12 +182,8 @@ namespace Tsukuyomi.Rendering
 
         internal static TextureDesc CreateDenoiseDesc(RenderTextureDescriptor cameraDescriptor)
         {
-            GraphicsFormat format = SystemInfo.IsFormatSupported(GraphicsFormat.R16_SFloat, GraphicsFormatUsage.Linear | GraphicsFormatUsage.Render)
-                ? GraphicsFormat.R16_SFloat
-                : GraphicsFormat.R16G16B16A16_SFloat;
-
             return TextureDescriptors.Color2D(cameraDescriptor.width, cameraDescriptor.height,
-                format, randomWrite: true);
+                TsukuyomiContactShadowPass.Format(true), randomWrite: true);
         }
     }
 }

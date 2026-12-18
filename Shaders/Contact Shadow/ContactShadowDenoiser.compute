@@ -28,7 +28,7 @@ float _RaytracingLightAngle;
 void BILATERAL_FILTER(uint3 dispatchThreadId : SV_DispatchThreadID, uint2 groupThreadId : SV_GroupThreadID, uint2 groupId : SV_GroupID)
 {
     int2 centerCoord = groupId * SHADOW_DENOISER_TILE_SIZE + groupThreadId;
-    if (any(centerCoord >= int2(_ScreenSize.xy)))
+    if (any(centerCoord >= int2(_ContactSize.xy)))
         return;
 
     const BilateralData center = TapBilateralData(centerCoord);
@@ -40,7 +40,7 @@ void BILATERAL_FILTER(uint3 dispatchThreadId : SV_DispatchThreadID, uint2 groupT
     const float brdfConeRadius = tan(lightSolidAngle * 0.5) * distancePlaneToObject * 2.0f;
     const float viewConeRadius = brdfConeRadius * distanceCameraToPlane / (distancePlaneToObject + distanceCameraToPlane);
     const float viewConeHalfAngle = FastATanPos(viewConeRadius / distanceCameraToPlane);
-    const float pixelDistance = viewConeHalfAngle / _CameraFOV * _ScreenSize.x;
+    const float pixelDistance = viewConeHalfAngle / _CameraFOV * _ContactSize.x;
     const float radius = clamp(pixelDistance, 1, _DenoiserFilterRadius);
     const float sigma = 0.5 * radius;
 #else
@@ -56,15 +56,15 @@ void BILATERAL_FILTER(uint3 dispatchThreadId : SV_DispatchThreadID, uint2 groupT
     float wSum = 0.0;
 
 #if FINAL_PASS
-    const int2 passIncr = int2(1, 0);
-#else
     const int2 passIncr = int2(0, 1);
+#else
+    const int2 passIncr = int2(1, 0);
 #endif
 
     int2 tapCoord = centerCoord - radius * passIncr;
     for (int r = -radius; r <= radius; ++r, tapCoord += passIncr)
     {
-        if (tapCoord.x >= _ScreenSize.x || tapCoord.y >= _ScreenSize.y || tapCoord.x < 0 || tapCoord.y < 0)
+        if (tapCoord.x >= _ContactSize.x || tapCoord.y >= _ContactSize.y || tapCoord.x < 0 || tapCoord.y < 0)
             continue;
 
         const BilateralData tapData = TapBilateralData(tapCoord);

@@ -8,6 +8,8 @@
 
 #define DEFERRED_SHADOW_TILE_SIZE 8
 
+float4 _ContactSize;
+float4x4 _ContactVP, _ContactInvVP;
 TEXTURE2D_FLOAT(_CameraDepthTexture);
 SAMPLER(sampler_CameraDepthTexture);
 
@@ -33,7 +35,7 @@ bool CompareDepth(float depthDiff, float compareThreshold)
 
 float4 GTransformWorldToHClip(float3 positionWS)
 {
-    return mul(UNITY_MATRIX_VP, float4(positionWS, 1.0));
+    return mul(_ContactVP, float4(positionWS, 1.0));
 }
 
 bool ScreenSpaceShadowRayCast(float3 positionWS, float3 rayDirWS, float rayLength, uint2 positionSS, out float fade)
@@ -41,13 +43,18 @@ bool ScreenSpaceShadowRayCast(float3 positionWS, float3 rayDirWS, float rayLengt
     float ditherBias = 0.5f;
     float dither = InterleavedGradientNoise(positionSS, _FrameCountMod8) - ditherBias;
 
-    float3 rayStartWS = positionWS - positionWS * _ContactShadowBias;
+    // Positions and both projection matrices are relative to the camera origin.
+    fade = 0;
+    float3 rayStartWS = positionWS - lerp(positionWS, -UNITY_MATRIX_V[2].xyz *
+        abs(dot(UNITY_MATRIX_V[2].xyz, positionWS)), unity_OrthoParams.w) * _ContactShadowBias;
     float3 rayEndWS = rayStartWS + rayDirWS * rayLength;
 
     float4 rayStartCS = GTransformWorldToHClip(rayStartWS);
     float4 rayEndCS = GTransformWorldToHClip(rayEndWS);
 
-    float4 rayOrthoViewSpace = rayStartCS + float4(GetViewToHClipMatrix()[0][2], GetViewToHClipMatrix()[1][2], GetViewToHClipMatrix()[2][2], GetViewToHClipMatrix()[3][2]) * rayLength;
+    float4 rayOrthoViewSpace = GTransformWorldToHClip(rayStartWS + UNITY_MATRIX_V[2].xyz * rayLength);
+    if (min(rayStartCS.w, min(rayEndCS.w, rayOrthoViewSpace.w)) <= 1e-5)
+        return false;
     rayOrthoViewSpace = rayOrthoViewSpace / rayOrthoViewSpace.w;
 
     rayStartCS.xyz = rayStartCS.xyz / rayStartCS.w;
@@ -60,9 +67,12 @@ bool ScreenSpaceShadowRayCast(float3 positionWS, float3 rayDirWS, float rayLengt
     float occluded = 0.0f;
 
     float2 startUV = rayStartCS.xy * 0.5f + 0.5f;
+#if UNITY_UV_STARTS_AT_TOP
     startUV.y = 1.0f - startUV.y;
+    rayDirCS.y = -rayDirCS.y;
+#endif
     float3 rayStart = float3(startUV, rayStartCS.z);
-    float3 rayDir = float3(rayDirCS.x * 0.5f, -rayDirCS.y * 0.5f, rayDirCS.z);
+    float3 rayDir = float3(rayDirCS.xy * 0.5f, rayDirCS.z);
 
     float t = step * dither + step;
     int i = 0;
@@ -74,13 +84,16 @@ bool ScreenSpaceShadowRayCast(float3 positionWS, float3 rayDirWS, float rayLengt
 
         float3 sampleAlongRay = rayStart + t * rayDir;
 
-        if (any(sampleAlongRay.xy < 0) || any(sampleAlongRay.xy > 1))
+        if (any(sampleAlongRay.xy < 0) || any(sampleAlongRay.xy >= 1) || sampleAlongRay.z <= 0 || sampleAlongRay.z >= 1)
             break;
 
         float sampleDepth = SampleDepth(saturate(sampleAlongRay.xy));
         float depthDiff = sampleDepth - sampleAlongRay.z;
 
-        if (depthDiff > 0.0f && CompareDepth(depthDiff, compareThreshold) && sampleAlongRay.z > 0)
+#if !UNITY_REVERSED_Z
+        depthDiff = -depthDiff;
+#endif
+        if (depthDiff > 0.0f && CompareDepth(depthDiff, compareThreshold))
         {
             occluded = 1.0f;
             break;
@@ -90,7 +103,7 @@ bool ScreenSpaceShadowRayCast(float3 positionWS, float3 rayDirWS, float rayLengt
         i++;
     }
 
-    float2 vignette = max(6.0f * abs(rayStartCS.xy + rayDirCS.xy * t) - 5.0f, 0.0f);
+    float2 vignette = max(6.0f * abs((rayStart.xy + rayDir.xy * t) * 2.0 - 1.0) - 5.0f, 0.0f);
     fade = occluded;
     fade *= saturate(1.0f - dot(vignette, vignette));
 
@@ -118,12 +131,14 @@ bool ComputeContactShadow(PositionInputs posInput, float3 direction, inout float
 [numthreads(DEFERRED_SHADOW_TILE_SIZE, DEFERRED_SHADOW_TILE_SIZE, 1)]
 void ContactShadowMap(uint2 dispatchThreadId : SV_DispatchThreadID)
 {
-    if ((float)dispatchThreadId.x > _ScreenSize.x || (float)dispatchThreadId.y > _ScreenSize.y)
+    if (any(dispatchThreadId >= (uint2)_ContactSize.xy))
         return;
 
     uint2 pixelCoord = dispatchThreadId;
     float depth = LoadDepth(pixelCoord);
-    PositionInputs posInput = GetPositionInput(pixelCoord.xy, _ScreenSize.zw, depth, UNITY_MATRIX_I_VP, UNITY_MATRIX_V);
+    PositionInputs posInput = GetPositionInput(pixelCoord.xy, _ContactSize.zw);
+    posInput.positionWS = ComputeWorldSpacePosition(posInput.positionNDC, depth, _ContactInvVP);
+    posInput.linearDepth = abs(dot(UNITY_MATRIX_V[2].xyz, posInput.positionWS));
 
     if (depth == UNITY_RAW_FAR_CLIP_VALUE || posInput.linearDepth - _ContactShadowFadeEnd > 1 || posInput.linearDepth < _ContactShadowMinDistance)
     {

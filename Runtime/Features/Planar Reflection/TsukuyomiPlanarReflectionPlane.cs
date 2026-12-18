@@ -6,7 +6,7 @@ namespace Tsukuyomi.Rendering
     [ExecuteAlways, DisallowMultipleComponent, RequireComponent(typeof(Renderer))]
     public sealed class TsukuyomiPlanarReflectionPlane : MonoBehaviour
     {
-        private const string PlanarReflectionKeyword = "_TSUKUYOMI_PLANAR_REFLECTION";
+        internal const string PlanarReflectionKeyword = "_TSUKUYOMI_PLANAR_REFLECTION";
 
         private static readonly List<TsukuyomiPlanarReflectionPlane> s_ActivePlanes = new();
         private static bool s_WarnedMultiplePlanes;
@@ -61,7 +61,7 @@ namespace Tsukuyomi.Rendering
                 return true;
             }
 
-            if (TryGetComponent(out SkinnedMeshRenderer skinnedMeshRenderer))
+            if (TryGetComponent(out SkinnedMeshRenderer skinnedMeshRenderer) && skinnedMeshRenderer.sharedMesh)
             {
                 bounds = skinnedMeshRenderer.localBounds;
                 return true;
@@ -80,54 +80,45 @@ namespace Tsukuyomi.Rendering
         {
             if (!s_ActivePlanes.Contains(this))
                 s_ActivePlanes.Add(this);
-
-            UpdateMaterialKeywords();
         }
 
-        private void OnDisable()
-        {
-            s_ActivePlanes.Remove(this);
-            SetMaterialKeywords(false);
-        }
+        private void OnDisable() => s_ActivePlanes.Remove(this);
 
-        private void OnValidate()
-        {
-            clipPlaneOffset = Mathf.Max(0.0f, clipPlaneOffset);
-            UpdateMaterialKeywords();
-        }
+        private void OnValidate() => clipPlaneOffset = Mathf.Max(0.0f, clipPlaneOffset);
 
-        private void UpdateMaterialKeywords()
-        {
-            SetMaterialKeywords(enabledInScene && isActiveAndEnabled && gameObject.activeInHierarchy);
-        }
+        internal static bool Supports(Material source)
+            => source && source.shader && source.shader.keywordSpace.FindKeyword(PlanarReflectionKeyword).isValid
+                && !source.IsKeywordEnabled("_ENVIRONMENTREFLECTIONS_OFF");
 
-        private void SetMaterialKeywords(bool enabled)
+        private bool CanReceive(Camera camera, Plane[] frustum, List<Material> slots)
         {
-            if (!TryGetComponent(out Renderer targetRenderer))
-                return;
+            if (!TryGetComponent(out Renderer target) || !target.enabled || target.forceRenderingOff
+                || !TryGetMeshBounds(out _) || !TryGetPlane(out var position, out var normal)
+                || !float.IsFinite(position.sqrMagnitude) || !(normal.sqrMagnitude > 0.0f))
+                return false;
 
-            Material[] materials = targetRenderer.sharedMaterials;
-            for (int i = 0; i < materials.Length; i++)
+            target.GetSharedMaterials(slots);
+            bool visible = (camera.cullingMask & (1 << gameObject.layer)) != 0
+                && GeometryUtility.TestPlanesAABB(frustum, target.bounds);
+            foreach (var source in slots)
             {
-                Material material = materials[i];
-                if (!material)
-                    continue;
-
-                // Support every opted-in shader, including OpenPBR, SpecularPBR and Toon.
-                if (!material.shader || !material.shader.keywordSpace.FindKeyword(PlanarReflectionKeyword).isValid)
-                    continue;
-
-                if (enabled)
-                    material.EnableKeyword(PlanarReflectionKeyword);
-                else
-                    material.DisableKeyword(PlanarReflectionKeyword);
+                // A manually opted-in material may also have receivers outside this renderer.
+                if (Supports(source) && (visible || source.IsKeywordEnabled(PlanarReflectionKeyword)))
+                    return true;
             }
+            return false;
         }
 
         public static bool TryGetActivePlane(out TsukuyomiPlanarReflectionPlane plane)
+            => TrySelect(null, null, null, out plane);
+
+        internal static bool TrySelect(Camera camera, Plane[] frustum, List<Material> slots,
+            out TsukuyomiPlanarReflectionPlane plane)
         {
             plane = null;
             int activeCount = 0;
+            if (camera && s_ActivePlanes.Count > 0)
+                GeometryUtility.CalculateFrustumPlanes(camera, frustum);
 
             for (int i = s_ActivePlanes.Count - 1; i >= 0; i--)
             {
@@ -139,6 +130,9 @@ namespace Tsukuyomi.Rendering
                 }
 
                 if (!candidate.enabledInScene || !candidate.isActiveAndEnabled || !candidate.gameObject.activeInHierarchy)
+                    continue;
+
+                if (camera && !candidate.CanReceive(camera, frustum, slots))
                     continue;
 
                 activeCount++;
@@ -153,6 +147,99 @@ namespace Tsukuyomi.Rendering
             }
 
             return plane != null;
+        }
+    }
+
+    // A single camera owns these slots until EndCamera. Other users of the same asset are untouched.
+    internal sealed class PlanarReceiver : System.IDisposable
+    {
+        private const string Keyword = TsukuyomiPlanarReflectionPlane.PlanarReflectionKeyword;
+        private readonly List<Material> _slots = new();
+        private readonly List<Material> _originals = new();
+        private readonly List<Material> _installed = new();
+        private readonly Dictionary<Material, Material> _copies = new();
+        private readonly List<Material> _unused = new();
+        private readonly Plane[] _frustum = new Plane[6];
+        private Renderer _owner;
+
+        internal bool Bind(Camera camera, ResourceHub resources, out TsukuyomiPlanarReflectionPlane plane)
+        {
+            Restore();
+            bool selected = TsukuyomiPlanarReflectionPlane.TrySelect(camera, _frustum, _slots, out plane);
+            _slots.Clear();
+            if (selected)
+            {
+                var target = plane.GetComponent<Renderer>();
+                target.GetSharedMaterials(_slots);
+                _originals.AddRange(_slots);
+                bool changed = false;
+                for (int i = 0; i < _slots.Count; i++)
+                {
+                    Material source = _slots[i];
+                    if (!TsukuyomiPlanarReflectionPlane.Supports(source) || source.IsKeywordEnabled(Keyword))
+                        continue;
+                    if (!_copies.TryGetValue(source, out var copy) || !copy || copy.shader != source.shader)
+                    {
+                        if (copy) resources.Retire(copy);
+                        copy = new Material(source) { hideFlags = HideFlags.HideAndDontSave, name = source.name + " (Planar)" };
+                        _copies[source] = copy;
+                    }
+                    else
+                        copy.CopyPropertiesFromMaterial(source);
+
+                    copy.EnableKeyword(Keyword);
+                    _slots[i] = copy;
+                    changed = true;
+                }
+                if (changed)
+                {
+                    _owner = target;
+                    _installed.AddRange(_slots);
+                    target.SetSharedMaterials(_slots);
+                }
+            }
+
+            foreach (var pair in _copies)
+            {
+                if (!_slots.Contains(pair.Value))
+                    _unused.Add(pair.Key);
+            }
+            foreach (var key in _unused)
+            {
+                resources.Retire(_copies[key]);
+                _copies.Remove(key);
+            }
+            _unused.Clear();
+            return selected;
+        }
+
+        internal void Restore()
+        {
+            if (_owner)
+            {
+                _owner.GetSharedMaterials(_slots);
+                bool changed = false;
+                int count = Mathf.Min(_slots.Count, _installed.Count);
+                for (int i = 0; i < count; i++)
+                {
+                    if (_slots[i] != _installed[i] || _installed[i] == _originals[i])
+                        continue;
+                    _slots[i] = _originals[i];
+                    changed = true;
+                }
+                if (changed) _owner.SetSharedMaterials(_slots);
+            }
+            _owner = null;
+            _slots.Clear();
+            _originals.Clear();
+            _installed.Clear();
+        }
+
+        public void Dispose()
+        {
+            Restore();
+            foreach (var copy in _copies.Values) UnityEngine.Rendering.CoreUtils.Destroy(copy);
+            _copies.Clear();
         }
     }
 }

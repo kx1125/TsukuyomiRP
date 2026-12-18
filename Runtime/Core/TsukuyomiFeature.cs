@@ -29,8 +29,10 @@ namespace Tsukuyomi.Rendering
         public override void OnCameraPreCull(ScriptableRenderer renderer, in CameraData cameraData)
         {
             RestoreCull();
-            if (_session == null || !isActive || _suspended || !Profile ||
-                ConfigurationChanged(Profile.SwitchSignature())) return;
+            if (!isActive || _suspended || !Profile) return;
+            // RendererList material choices are captured by the main cull, before AddRenderPasses.
+            SynchronizeProfile();
+            _session.PrepareReceivers(in cameraData);
             _shadowCull = _session.Find<IPunctualShadowCull>();
             _cullingCamera = cameraData.camera;
             try { _shadowCull?.BeforeCull(_cullingCamera); }
@@ -54,6 +56,14 @@ namespace Tsukuyomi.Rendering
                 if (!_renderingContext) DisposeRetired();
                 return;
             }
+            SynchronizeProfile();
+            TsukuyomiTemporalData.Begin(renderingData.frameData);
+            _session?.Enqueue(renderer, ref renderingData, this);
+            if (TsukuyomiUpscalingBridge.Scaling(UniversalRenderPipeline.asset))
+                renderer.EnqueuePass(_observer ??= new TsukuyomiTemporalData.Observer());
+        }
+        private void SynchronizeProfile()
+        {
             // A retained renderer can resume without Create after a lifecycle transition.
             RegisterCallbacks();
             _renderingContext = true;
@@ -67,11 +77,8 @@ namespace Tsukuyomi.Rendering
                     foreach (var error in _session.Errors) Debug.LogError("Tsukuyomi Profile: " + error, Profile);
                 }
             }
-            TsukuyomiTemporalData.Begin(renderingData.frameData);
-            _session?.Enqueue(renderer, ref renderingData, this);
-            if (TsukuyomiUpscalingBridge.Scaling(UniversalRenderPipeline.asset))
-                renderer.EnqueuePass(_observer ??= new TsukuyomiTemporalData.Observer());
         }
+
         private bool ConfigurationChanged(int switches)
             => !ReferenceEquals(_source, Profile) || (Profile && _session == null) || (!Profile && _session != null)
                 || (Profile && (_revision != Profile.Revision || switches != _switches));

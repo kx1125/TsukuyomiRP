@@ -16,6 +16,7 @@ namespace Tsukuyomi.Rendering
         private ulong _invocation;
         private List<RTHandle> _retiredTextures;
         private List<GraphicsBuffer> _retiredBuffers;
+        private List<Material> _retiredMaterials;
 
         internal void BeginCamera(UniversalCameraData data)
         {
@@ -28,6 +29,12 @@ namespace Tsukuyomi.Rendering
         {
             if (_cameraData == null) handle.Release();
             else (_retiredTextures ??= new()).Add(handle);
+        }
+
+        internal void Retire(Material material)
+        {
+            // Receiver substitution happens before BeginCamera. The previous cull may still own a copy.
+            (_retiredMaterials ??= new()).Add(material);
         }
 
         private void Retire(GraphicsBuffer buffer)
@@ -43,6 +50,11 @@ namespace Tsukuyomi.Rendering
             {
                 foreach (var handle in _retiredTextures) handle.Release();
                 _retiredTextures.Clear();
+            }
+            if (_retiredMaterials != null)
+            {
+                foreach (var material in _retiredMaterials) CoreUtils.Destroy(material);
+                _retiredMaterials.Clear();
             }
             if (_retiredBuffers != null)
             {

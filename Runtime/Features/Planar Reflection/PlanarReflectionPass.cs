@@ -24,16 +24,27 @@ namespace Tsukuyomi.Rendering
     }
 
     [System.Serializable]
-    internal sealed class TsukuyomiPlanarReflectionPass : RasterPass
+    internal sealed class TsukuyomiPlanarReflectionPass : RasterPass, IReceiverBeforeCull
     {
         private readonly PlanarReflectionPass _defaults;
+        private readonly PlanarReceiver _receiver = new();
         public TsukuyomiPlanarReflectionPass(PlanarReflectionPass settings) => _defaults = settings;
         public override void Build(PassPlanBuilder plan) => plan.Add(this, RenderPassEvent.BeforeRenderingOpaques - 1);
-        public override void PrepareRecording(in PassCameraContext context, ref RenderingData data)
+        public void BeforeCull(in CameraData data, ResourceHub resources)
         {
-            if (!Configure(_defaults)) ClearGlobals();
+            _configured = data.camera && !data.isPreviewCamera && data.cameraType != CameraType.Reflection
+                && data.renderType == CameraRenderType.Base && Configure(_defaults, data.camera, resources);
+            if (!_configured) ClearGlobals();
         }
-        public override void Deactivate(Camera camera) { _configured = false; ClearGlobals(); }
+
+        public override void Deactivate(Camera camera)
+        {
+            _receiver.Restore();
+            _configured = false;
+            ClearGlobals();
+        }
+
+        public override void Dispose() => _receiver.Dispose();
 
         private const string TextureName = "_TsukuyomiPlanarReflectionTexture";
         private const string LegacyCorrectTextureName = "_PlanarReflectionTexture";
@@ -56,7 +67,7 @@ namespace Tsukuyomi.Rendering
 
         public override string Name => "Tsukuyomi Planar Reflection";
 
-        private bool Configure(PlanarReflectionPass profile)
+        private bool Configure(PlanarReflectionPass profile, Camera camera, ResourceHub resources)
         {
             _configured = false;
             _plane = null;
@@ -64,7 +75,7 @@ namespace Tsukuyomi.Rendering
             if (profile == null || !profile.Enabled)
                 return false;
 
-            if (!TsukuyomiPlanarReflectionPlane.TryGetActivePlane(out _plane))
+            if (!_receiver.Bind(camera, resources, out _plane))
                 return false;
 
             _renderTextureScale = Mathf.Max(0.01f, profile.PlanarReflectionRenderTextureScale);
@@ -72,7 +83,6 @@ namespace Tsukuyomi.Rendering
 
             EnsureShaderTags();
 
-            _configured = true;
             return true;
         }
 

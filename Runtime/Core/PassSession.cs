@@ -7,6 +7,11 @@ using UnityEngine.Rendering.Universal;
 
 namespace Tsukuyomi.Rendering
 {
+    internal interface IReceiverBeforeCull
+    {
+        void BeforeCull(in CameraData data, ResourceHub resources);
+    }
+
     /// <summary>One immutable configuration snapshot and its executable objects, owned by one renderer feature.</summary>
     public sealed class PassSession : IDisposable
     {
@@ -193,6 +198,22 @@ namespace Tsukuyomi.Rendering
                     try { pass.Deactivate(camera); }
                     catch (Exception e) { Report(owner.Id + "/deactivate/" + pass.Name, e.ToString()); }
         }
+        internal void PrepareReceivers(in CameraData data)
+        {
+            if (!Valid || _disposed || !data.camera) return;
+            foreach (var owner in _owners)
+            {
+                if (owner.Failed || owner.Runtime is not IReceiverBeforeCull receiver) continue;
+                _pendingCameras.Add(data.camera);
+                try { receiver.BeforeCull(in data, owner.Resources); }
+                catch (Exception e)
+                {
+                    Deactivate(owner, data.camera);
+                    Report(owner.Id + "/receiver", e.ToString());
+                }
+            }
+        }
+
         internal T Find<T>() where T : class
         {
             foreach (var owner in _owners) if (Capability<T>(owner) is T typed) return typed;

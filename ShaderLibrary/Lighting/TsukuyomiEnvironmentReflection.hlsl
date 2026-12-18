@@ -29,20 +29,25 @@ half3 TsukuyomiSamplePlanarReflection(float2 uv, half roughness)
 }
 
 half3 TsukuyomiGlossyEnvironmentReflection(half3 reflectVector, float3 positionWS,
-    half perceptualRoughness, half occlusion, float2 normalizedScreenSpaceUV)
+    half perceptualRoughness, half occlusion, float2 normalizedScreenSpaceUV, float2 planarUV)
 {
+    half3 radiance = 0;
 #if defined(_TSUKUYOMI_PLANAR_REFLECTION) && !defined(_ENVIRONMENTREFLECTIONS_OFF)
     UNITY_BRANCH
     if (TsukuyomiHasPlanarReflection())
-        return TsukuyomiSamplePlanarReflection(normalizedScreenSpaceUV, perceptualRoughness) * occlusion;
+        radiance = TsukuyomiSamplePlanarReflection(planarUV, perceptualRoughness) * occlusion;
+    else
 #endif
+        radiance = GlossyEnvironmentReflection(reflectVector, positionWS, perceptualRoughness,
+            occlusion, normalizedScreenSpaceUV);
+    return radiance;
+}
 
-    return GlossyEnvironmentReflection(
-        reflectVector,
-        positionWS,
-        perceptualRoughness,
-        occlusion,
-        normalizedScreenSpaceUV);
+half3 TsukuyomiGlossyEnvironmentReflection(half3 reflectVector, float3 positionWS,
+    half perceptualRoughness, half occlusion, float2 normalizedScreenSpaceUV)
+{
+    return TsukuyomiGlossyEnvironmentReflection(reflectVector, positionWS, perceptualRoughness,
+        occlusion, normalizedScreenSpaceUV, normalizedScreenSpaceUV);
 }
 
 #endif

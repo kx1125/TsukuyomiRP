@@ -1,6 +1,12 @@
 #ifndef GLASS_FORWARD_PASS_INCLUDED
 #define GLASS_FORWARD_PASS_INCLUDED
 
+// The transparent pass has no independent depth/normal prepass. Its opaque
+// background's screen AO and screen shadow are not the glass's visibility.
+#ifndef _SURFACE_TYPE_TRANSPARENT
+    #define _SURFACE_TYPE_TRANSPARENT 1
+#endif
+
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Material/TsukuyomiGlassInput.hlsl"
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiLightingPBR.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
@@ -37,7 +43,6 @@ struct GlassVaryings
     half fogFactor : TEXCOORD5;
 #endif
 
-    float4 shadowCoord : TEXCOORD6;
     TSUKUYOMI_DECLARE_LIGHTMAP_OR_SH(staticLightmapUV, vertexSH, 8);
 
 #ifdef DYNAMICLIGHTMAP_ON
@@ -71,7 +76,6 @@ void GlassInitializeInputData(GlassVaryings input, half3 normalTS, out InputData
 #endif
 
     inputData.normalWS = NormalizeNormalPerPixel(inputData.normalWS);
-    inputData.shadowCoord = input.shadowCoord;
 
 #ifdef _ADDITIONAL_LIGHTS_VERTEX
     inputData.fogCoord = InitializeInputDataFog(float4(input.positionWS, 1.0), input.fogFactorAndVertexLight.x);
@@ -125,7 +129,6 @@ GlassVaryings GlassForwardVertex(GlassAttributes input)
     output.positionWS = vertexInput.positionWS;
     output.normalWS = normalInput.normalWS;
     output.tangentWS = half4(normalInput.tangentWS.xyz, input.tangentOS.w * GetOddNegativeScale());
-    output.shadowCoord = GetShadowCoord(vertexInput);
     TSUKUYOMI_OUTPUT_LIGHTMAP_UV(input.staticLightmapUV, unity_LightmapST, output.staticLightmapUV);
 #ifdef DYNAMICLIGHTMAP_ON
     output.dynamicLightmapUV = input.dynamicLightmapUV.xy * unity_DynamicLightmapST.xy + unity_DynamicLightmapST.zw;
@@ -253,9 +256,7 @@ half3 GlassEvaluateDirectSpecular(InputData inputData, SurfaceData surfaceData)
 #endif
 
     uint meshRenderingLayers = GetMeshRenderingLayer();
-    Light mainLight = GetMainLight(inputData.shadowCoord, inputData.positionWS, shadowMask);
-    half3 mixedBakedGI = inputData.bakedGI;
-    MixRealtimeAndBakedGI(mainLight, inputData.normalWS, mixedBakedGI);
+    Light mainLight = TsukuyomiTransparentMainLight(inputData.positionWS, shadowMask);
 
     half3 directLighting = half3(0.0h, 0.0h, 0.0h);
 #ifdef _LIGHT_LAYERS
@@ -375,8 +376,9 @@ void GlassForwardFragment(GlassVaryings input, out half4 outColor : SV_Target0)
         inputData.positionWS,
         inputData.normalWS,
         inputData.viewDirectionWS);
-    transmission *= lerp(half3(1.0h, 1.0h, 1.0h), transmissionTint,
+    half3 tint = lerp(half3(1.0h, 1.0h, 1.0h), transmissionTint,
         saturate(_Absorption * transmissionOpacity));
+    transmission *= tint;
 #else
     half3 transmission = transmissionTint;
 #endif
@@ -399,8 +401,10 @@ void GlassForwardFragment(GlassVaryings input, out half4 outColor : SV_Target0)
     outColor = half4(color, transmissionOpacity * reflectionMask);
 #else
     half3 color = lerp(transmission, environmentReflection + matCap, reflectionMask)
-    + directSpecularLighting;
-    color = TsukuyomiFoggedColor(color, inputData.fogCoord);
+        + directSpecularLighting;
+    half visibility = 1.0h - reflectionMask;
+    color = TsukuyomiCompositeTransmission(color, transmission * visibility, tint * visibility,
+        -TransformWorldToView(inputData.positionWS).z);
 
     outColor = half4(color, 1.0h);
 #endif

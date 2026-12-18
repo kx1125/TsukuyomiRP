@@ -4,6 +4,7 @@
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/GlobalIllumination.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareExposureTexture.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RealtimeLights.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DistanceFog.hlsl"
 
 // Surface data stays scene-linear until the single camera-color write.
 URP_LIGHT_ACCUM3 TsukuyomiCameraColor(URP_LIGHT_ACCUM3 linearColor)
@@ -14,6 +15,32 @@ URP_LIGHT_ACCUM3 TsukuyomiCameraColor(URP_LIGHT_ACCUM3 linearColor)
 URP_LIGHT_ACCUM3 TsukuyomiFoggedColor(URP_LIGHT_ACCUM3 linearColor, half fog)
 {
     return TsukuyomiCameraColor(MixFog(linearColor, fog));
+}
+
+// Opaque color already includes distance fog. Preserve its transmitted share and
+// only attenuate the local response. All arguments are in lighting space.
+URP_LIGHT_ACCUM3 TsukuyomiCompositeTransmission(URP_LIGHT_ACCUM3 color,
+    URP_LIGHT_ACCUM3 transmitted, half3 throughput, float eyeDepth)
+{
+    if (DistanceFogAvailable() && IsFogEnabled())
+    {
+        float visibility = DistanceFogOcclusionFactor(max(eyeDepth - _ProjectionParams.y, 0.0));
+        float3 fogged = transmitted + unity_FogColor.rgb * (1.0 - saturate(throughput));
+        color = lerp(fogged, color, visibility);
+    }
+    return TsukuyomiCameraColor(color);
+}
+
+// Transparent receivers must select the cascade per fragment and sample the
+// world shadow atlas, even if a screen mask exists for the background.
+Light TsukuyomiTransparentMainLight(float3 positionWS, half4 mask)
+{
+#if defined(_RECEIVE_SHADOWS_OFF)
+    return GetMainLight(0.0.xxxx, positionWS, mask, false, true);
+#else
+    float4 shadowCoord = TransformWorldToShadowCoord(positionWS, true);
+    return GetMainLight(shadowCoord, positionWS, mask, true, true);
+#endif
 }
 
 Light TsukuyomiMainLight(InputData data, half4 mask)

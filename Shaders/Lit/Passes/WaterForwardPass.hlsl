@@ -9,6 +9,7 @@
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/ProjectionUtils.hlsl"
 
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiEnvironmentReflection.hlsl"
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiUrpLighting.hlsl"
 
 struct WaterAttributes
 {
@@ -25,8 +26,6 @@ struct WaterVaryings
     float3 positionWS : TEXCOORD1;
     half3 normalWS : TEXCOORD2;
     half4 tangentWS : TEXCOORD3;
-    float4 shadowCoord : TEXCOORD4;
-    half fogCoord : TEXCOORD5;
     float4 positionCS : SV_POSITION;
     UNITY_VERTEX_INPUT_INSTANCE_ID
     UNITY_VERTEX_OUTPUT_STEREO
@@ -75,21 +74,15 @@ WaterVaryings WaterForwardVertex(WaterAttributes input)
     output.positionWS = positionWS;
     output.normalWS = normalWS;
     output.tangentWS = half4(normalInput.tangentWS.xyz, input.tangentOS.w * GetOddNegativeScale());
-    output.shadowCoord = TransformWorldToShadowCoord(positionWS);
-    output.fogCoord = ComputeFogFactor(TransformWorldToHClip(positionWS).z);
     output.positionCS = TransformWorldToHClip(positionWS);
     return output;
 }
 
 half3 WaterSampleReflection(float2 screenUv, half3 normalWS, half3 viewDirWS, float3 positionWS)
 {
-    half3 reflectVector = reflect(-viewDirWS, normalWS);
-#if defined(_TSUKUYOMI_PLANAR_REFLECTION) && !defined(_ENVIRONMENTREFLECTIONS_OFF)
-    UNITY_BRANCH
-    if (TsukuyomiHasPlanarReflection())
-        return TsukuyomiSamplePlanarReflection(screenUv + normalWS.xz * _ReflectDistortion, _ReflectionRoughness);
-#endif
-    return GlossyEnvironmentReflection(reflectVector, positionWS, _ReflectionRoughness, 1.0h, screenUv);
+    // Distortion applies to the mirror only. URP needs the actual pixel UV for SSR and probe lookup.
+    return TsukuyomiGlossyEnvironmentReflection(reflect(-viewDirWS, normalWS), positionWS,
+        _ReflectionRoughness, 1.0h, screenUv, screenUv + normalWS.xz * _ReflectDistortion);
 }
 
 half4 WaterForwardFragment(WaterVaryings input) : SV_Target
@@ -134,14 +127,19 @@ half4 WaterForwardFragment(WaterVaryings input) : SV_Target
     half fresnel = lerp(_FresnelF0, 1.0h, fresnelBase);
     half3 waterColor = lerp(transmission, reflection, saturate(fresnel));
 
-    Light mainLight = GetMainLight(input.shadowCoord);
-#if !defined(_SPECULARHIGHLIGHTS_OFF)
-    half3 halfDir = SafeNormalize(mainLight.direction + viewDirWS);
-    half specular = pow(saturate(dot(normalWS, halfDir)), _SunSpecularPower) * _SunSpecularIntensity;
-    waterColor += specular * mainLight.color * mainLight.shadowAttenuation;
+    Light mainLight = TsukuyomiTransparentMainLight(input.positionWS, half4(1, 1, 1, 1));
+#ifdef _LIGHT_LAYERS
+    if (IsMatchingLightLayer(mainLight.layerMask, GetMeshRenderingLayer()))
 #endif
-    //waterColor *= lerp(_ShadowCol.rgb, 1.0, mainLight.shadowAttenuation);
-    waterColor += waterTint * saturate(dot(normalWS, mainLight.direction)) * _WaveScale;
+    {
+        half3 incident = mainLight.color * (mainLight.distanceAttenuation * mainLight.shadowAttenuation);
+#if !defined(_SPECULARHIGHLIGHTS_OFF)
+        half3 halfDir = SafeNormalize(mainLight.direction + viewDirWS);
+        half specular = pow(saturate(dot(normalWS, halfDir)), _SunSpecularPower) * _SunSpecularIntensity;
+        waterColor += specular * incident;
+#endif
+        waterColor += waterTint * saturate(dot(normalWS, mainLight.direction)) * _WaveScale * incident;
+    }
 
     half2 foamUv = input.uv * _FoamScroll.xy + _TimeParameters.x * _FoamScroll.zw;
     half foamNoise = SAMPLE_TEXTURE2D(_FoamNoise, sampler_FoamNoise, foamUv).r;
@@ -161,7 +159,8 @@ half4 WaterForwardFragment(WaterVaryings input) : SV_Target
     waterColor += caustics * (1.0h - depth01) * _CausticsIndensity * _CausticsCol.rgb;
 #endif
 
-    return half4(ClampExposed(GetPreExposureMultiplier() * MixFog(waterColor, input.fogCoord)), 1.0h);
+    half3 throughput = transmittance * ((1.0h - saturate(fresnel)) * (1.0h - foamMask));
+    return half4(TsukuyomiCompositeTransmission(waterColor, refractedScene * throughput, throughput, waterEyeDepth), 1.0h);
 }
 
 #endif

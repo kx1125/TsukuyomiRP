@@ -302,16 +302,16 @@ namespace Tsukuyomi.Rendering
         private static void SetupPerObjectPcssGlobals(RasterCommandBuffer cmd, PassData data)
         {
             TsukuyomiPcssResolvedSettings settings = data.PcssSettings;
-            float lightAngularDiameter = Mathf.Max(0.001f, settings.AngularDiameter);
+            float lightAngularDiameter = Mathf.Clamp(settings.AngularDiameter, 0.001f, 179f);
             float dirLightDepthToRadius = Mathf.Tan(0.5f * Mathf.Deg2Rad * lightAngularDiameter);
             float minFilterAngularDiameter = Mathf.Max(settings.BlockerSearchAngularDiameter, settings.MinFilterMaxAngularDiameter);
-            float halfMinFilterTangent = Mathf.Tan(0.5f * Mathf.Deg2Rad * Mathf.Max(minFilterAngularDiameter, lightAngularDiameter));
-            float halfBlockerSearchTangent = Mathf.Tan(0.5f * Mathf.Deg2Rad * Mathf.Max(settings.BlockerSearchAngularDiameter, lightAngularDiameter));
+            float halfMinFilterTangent = Mathf.Tan(0.5f * Mathf.Deg2Rad * Mathf.Clamp(minFilterAngularDiameter, lightAngularDiameter, 179f));
+            float halfBlockerSearchTangent = Mathf.Tan(0.5f * Mathf.Deg2Rad * Mathf.Clamp(settings.BlockerSearchAngularDiameter, lightAngularDiameter, 179f));
 
             for (int i = 0; i < data.CasterManager.VisibleCount; i++)
             {
                 data.CasterManager.GetMatrices(i, out _, out Matrix4x4 projectionMatrix);
-                float shadowmapDepthToRadialScale = Mathf.Abs(projectionMatrix.m00 / projectionMatrix.m22);
+                float shadowmapDepthToRadialScale = Mathf.Abs(projectionMatrix.m00) / Mathf.Max(1e-6f, Mathf.Abs(projectionMatrix.m22));
                 float depthToRadius = Mathf.Max(0.000001f, dirLightDepthToRadius * shadowmapDepthToRadialScale);
 
                 data.PerObjPcssParams0[i] = new Vector4(

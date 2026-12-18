@@ -113,6 +113,7 @@ namespace Tsukuyomi.Rendering
         private static readonly int PenumbraMaskTexId = Shader.PropertyToID("_TsukuyomiPenumbraMaskTex");
         private static readonly int PenumbraMaskTexelSizeId = Shader.PropertyToID("_TsukuyomiPenumbraMaskTex_TexelSize");
         private static readonly int ColorAttachmentTexelSizeId = Shader.PropertyToID("_TsukuyomiColorAttachmentTexelSize");
+        private static readonly int MainAtlasSizeId = Shader.PropertyToID("_TsukuyomiMainAtlasSize");
         private static readonly int FindBlockerSampleCountId = Shader.PropertyToID("_TsukuyomiPcssFindBlockerSampleCount");
         private static readonly int PcfSampleCountId = Shader.PropertyToID("_TsukuyomiPcssPcfSampleCount");
         private static readonly int AngularDiameterId = Shader.PropertyToID("_TsukuyomiPcssAngularDiameter");
@@ -269,6 +270,7 @@ namespace Tsukuyomi.Rendering
             public Material ScreenSpaceShadowsMaterial;
             public UniversalCameraData CameraData;
             public bool EnablePcss;
+            public Vector4 MainAtlasSize;
             public Vector4 PenumbraTint;
             public Texture ShadowRamp;
             public float ShadowRampIntensity;
@@ -314,6 +316,8 @@ namespace Tsukuyomi.Rendering
             TextureHandle penumbraMask = TextureHandle.nullHandle, penumbraBlurTemp = TextureHandle.nullHandle;
             if (enablePcss)
             {
+                var atlas = context.RenderGraph.GetTextureDesc(mainShadowsTexture);
+                passData.MainAtlasSize = new Vector4(1f / Mathf.Max(1, atlas.width), 1f / Mathf.Max(1, atlas.height), atlas.width, atlas.height);
                 var penumbraDesc = CreatePenumbraDescriptor(descriptor, settings.PenumbraMaskScale);
                 penumbraMask = UniversalRenderer.CreateRenderGraphTexture(context.RenderGraph, penumbraDesc, "_TsukuyomiPenumbraMaskTex", false, FilterMode.Bilinear);
                 penumbraBlurTemp = UniversalRenderer.CreateRenderGraphTexture(context.RenderGraph, penumbraDesc, "_TsukuyomiPenumbraMaskBlurTempTex", false, FilterMode.Bilinear);
@@ -375,6 +379,7 @@ namespace Tsukuyomi.Rendering
                 graphContext.cmd.SetGlobalFloat(EnablePcssId, state.EnablePcss ? 1f : 0f);
                 if (state.EnablePcss)
                 {
+                    graphContext.cmd.SetGlobalVector(MainAtlasSizeId, state.MainAtlasSize);
                     using (new ProfilingScope(graphContext.cmd, _pcssPenumbraSampler))
                     {
                         SetCommonGlobals(graphContext, state.Settings, state.CameraDepthTexture, state.CameraData);
@@ -510,9 +515,9 @@ namespace Tsukuyomi.Rendering
             {
                 FindBlockerSampleCount = Mathf.Clamp(settings.FindBlockerSampleCount, 1, 64);
                 PcfSampleCount = Mathf.Clamp(settings.PcfSampleCount, 1, 64);
-                AngularDiameter = Mathf.Max(0.001f, settings.AngularDiameter);
-                BlockerSearchAngularDiameter = Mathf.Max(0.001f, settings.BlockerSearchAngularDiameter);
-                MinFilterMaxAngularDiameter = Mathf.Max(0.001f, settings.MinFilterMaxAngularDiameter);
+                AngularDiameter = Mathf.Clamp(settings.AngularDiameter, 0.001f, 179f);
+                BlockerSearchAngularDiameter = Mathf.Clamp(settings.BlockerSearchAngularDiameter, 0.001f, 179f);
+                MinFilterMaxAngularDiameter = Mathf.Clamp(settings.MinFilterMaxAngularDiameter, 0.001f, 179f);
                 MaxPenumbraSize = Mathf.Max(0.0f, settings.MaxPenumbraSize);
                 MaxSamplingDistance = Mathf.Max(0.0f, settings.MaxSamplingDistance);
                 MinFilterSizeTexels = Mathf.Max(0.0f, settings.MinFilterSizeTexels);

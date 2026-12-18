@@ -84,7 +84,6 @@ namespace Tsukuyomi.Rendering
         private const int VolumetricFogHorizontalBlurPass = 1;
         private const int VolumetricFogVerticalBlurPass = 2;
         private const int VolumetricFogDepthAwareUpsampleCompositionPass = 3;
-        private const int VolumetricFogCopyPass = 4;
         private const int MaxAdditionalLights = 256;
 
 
@@ -120,7 +119,6 @@ namespace Tsukuyomi.Rendering
         private static readonly ProfilingSampler _raymarchSampler = new("Raymarch");
         private static readonly ProfilingSampler _blurSampler = new("Blur");
         private static readonly ProfilingSampler _upsampleSampler = new("Upsample");
-        private static readonly ProfilingSampler _compositeSampler = new("Composite");
 
         public override void CollectTextureSlots(System.Collections.Generic.List<TextureSlot> slots)
         {
@@ -172,56 +170,117 @@ namespace Tsukuyomi.Rendering
 
         private sealed class RenderData
         {
-            public TextureHandle CameraColor;
-            public TextureHandle CameraDepth;
-            public int ShadowCascades;
             public TextureHandle DownsampledDepth;
-            public TextureHandle VolumetricFog;
-            public TextureHandle BlurTemp;
-            public TextureHandle UpsampleComposition;
+            public int ShadowCascades;
             public Material VolumetricFogMaterial;
-            public Material DownsampleDepthMaterial;
             public TsukuyomiVolumeLightResolvedSettings Settings;
             public Vector4[] FogLights;
             public bool AdditionalShadows;
             public int MainLightIndex;
             public int AdditionalLightsCount;
-            public int Width;
-            public int Height;
         }
+
+        private sealed class FilterData
+        {
+            public TextureHandle Source;
+            public TextureHandle DownsampledDepth;
+            public TextureHandle VolumetricFog;
+            public Material Material;
+            public int Pass;
+        }
+
+        private static readonly Vector4 FullUV = new(1f, 1f, 0f, 0f);
+        private const GraphicsFormatUsage Required = GraphicsFormatUsage.Render | GraphicsFormatUsage.Sample;
 
         public override void RecordGraph(in FeatureGraphContext context)
         {
-            if (_profile == null || !_settings.IsActive || _volumetricFogMaterial == null || _downsampleDepthMaterial == null)
-                return;
-
-            if (context.CameraData.isPreviewCamera)
+            if (!IsReady(context))
                 return;
 
             TextureHandle cameraDepth = context.GetTexture(depth);
             TextureHandle cameraColor = context.GetTexture(color);
             if (!cameraDepth.IsValid() || !cameraColor.IsValid())
                 return;
+            var source = context.RenderGraph.GetTextureDesc(cameraColor);
+            if (source.bindTextureMS || !CanComposite(source.colorFormat))
+                return;
 
-            using var node = context.AddUnsafe<RenderData>(Name);
+            var descriptor = context.CameraData.cameraTargetDescriptor;
+            var halfDepth = CreateHalfDesc(descriptor, GraphicsFormat.R32_SFloat, "_DownsampledCameraDepth");
+            var halfFog = CreateHalfDesc(descriptor, GraphicsFormat.R16G16B16A16_SFloat, "_VolumetricFog");
+            TextureHandle lowDepth;
+            using (var node = context.AddRaster<FilterData>("Volume Light Depth", _downsampleDepthSampler))
+            {
+                node.Data.Source = node.ReadTexture(cameraDepth);
+                node.Data.Material = _downsampleDepthMaterial;
+                lowDepth = node.ColorAttachment(halfDepth, access: AccessFlags.WriteAll);
+                node.SetRenderFunc(static (data, ctx) =>
+                    Blitter.BlitTexture(ctx.cmd, data.Source, FullUV, data.Material, DownsampleDepthPass));
+            }
+
+            TextureHandle fog = Raymarch(context, lowDepth, halfFog);
+            int iterations = Mathf.Clamp(_settings.BlurIterations, 1, 4);
+            for (int i = 0; i < iterations; ++i)
+            {
+                fog = Blur(context, lowDepth, fog, halfFog, VolumetricFogHorizontalBlurPass);
+                fog = Blur(context, lowDepth, fog, halfFog, VolumetricFogVerticalBlurPass);
+            }
+
+            TextureHandle output;
+            using (var node = context.AddRaster<FilterData>("Volume Light Composite", _upsampleSampler))
+            {
+                node.Data.Source = node.ReadTexture(cameraColor);
+                node.Data.DownsampledDepth = node.ReadTexture(lowDepth);
+                node.Data.VolumetricFog = node.ReadTexture(fog);
+                node.Data.Material = _volumetricFogMaterial;
+                node.ReadTexture(cameraDepth);
+                node.Builder.AllowGlobalStateModification(true);
+                var black = context.RenderGraph.defaultResources.blackTexture;
+                node.Builder.SetGlobalTextureAfterPass(black, DownsampledCameraDepthTextureId);
+                node.Builder.SetGlobalTextureAfterPass(black, VolumetricFogTextureId);
+                var desc = TextureDescriptors.ColorLike(source, "_VolumetricFogUpsampleComposition");
+                output = node.ColorAttachment(desc, access: AccessFlags.WriteAll);
+                node.SetRenderFunc(static (data, ctx) =>
+                {
+                    ctx.cmd.SetGlobalTexture(DownsampledCameraDepthTextureId, data.DownsampledDepth);
+                    ctx.cmd.SetGlobalTexture(VolumetricFogTextureId, data.VolumetricFog);
+                    Blitter.BlitTexture(ctx.cmd, data.Source, FullUV, data.Material, VolumetricFogDepthAwareUpsampleCompositionPass);
+                });
+            }
+            // The bridge owns writeback to a non-final camera's persistent stack target.
+            context.SetActiveColor(output);
+        }
+
+        private static bool CanComposite(GraphicsFormat format)
+        {
+            if (format == GraphicsFormat.None)
+                return false;
+            // The D3D12 URP HDR target can support typed loads while reporting Sample=false.
+            // Composite reads one texel per pixel, without filtering, and keeps the camera format.
+            return SystemInfo.IsFormatSupported(format, Required)
+                || (format == GraphicsFormat.B10G11R11_UFloatPack32
+                    && SystemInfo.IsFormatSupported(format, GraphicsFormatUsage.Render | GraphicsFormatUsage.LoadStore));
+        }
+
+        private bool IsReady(in FeatureGraphContext context)
+        {
+            var descriptor = context.CameraData.cameraTargetDescriptor;
+            return _profile != null && _settings.IsActive && _volumetricFogMaterial && _downsampleDepthMaterial
+                && !context.CameraData.isPreviewCamera && !context.Resources.IsActiveTargetBackBuffer
+                && descriptor.width > 0 && descriptor.height > 0 && descriptor.dimension == TextureDimension.Tex2D
+                && SystemInfo.IsFormatSupported(GraphicsFormat.R32_SFloat, Required)
+                && SystemInfo.IsFormatSupported(GraphicsFormat.R16G16B16A16_SFloat, Required);
+        }
+
+        private TextureHandle Raymarch(in FeatureGraphContext context, TextureHandle lowDepth, in TextureDesc desc)
+        {
+            using var node = context.AddRaster<RenderData>(Name, _raymarchSampler);
             var passData = node.Data;
-            var graphResources = node.Resources;
-            RenderTextureDescriptor cameraDescriptor = context.CameraData.cameraTargetDescriptor;
-            TextureHandle downsampledDepth = graphResources.CreateTexture(CreateHalfDesc(cameraDescriptor, GraphicsFormat.R32_SFloat, "_DownsampledCameraDepth"), AccessFlags.ReadWrite);
-            TextureHandle volumetricFog = graphResources.CreateTexture(CreateHalfDesc(cameraDescriptor, GraphicsFormat.R16G16B16A16_SFloat, "_VolumetricFog"), AccessFlags.ReadWrite);
-            TextureHandle blurTemp = graphResources.CreateTexture(CreateHalfDesc(cameraDescriptor, GraphicsFormat.R16G16B16A16_SFloat, "_VolumetricFogBlur"), AccessFlags.ReadWrite);
-            TextureHandle upsampleComposition = graphResources.CreateTexture(CreateFullDesc(cameraDescriptor, "_VolumetricFogUpsampleComposition"), AccessFlags.ReadWrite);
-
+            passData.DownsampledDepth = node.ReadTexture(lowDepth);
             passData.VolumetricFogMaterial = _volumetricFogMaterial;
-            passData.DownsampleDepthMaterial = _downsampleDepthMaterial;
             passData.Settings = _settings;
             passData.MainLightIndex = context.LightData.mainLightIndex;
             CaptureFogLights(passData, context.LightData);
-            passData.Width = cameraDescriptor.width;
-            passData.Height = cameraDescriptor.height;
-
-            node.Builder.UseTexture(cameraDepth, AccessFlags.Read);
-            node.Builder.UseTexture(cameraColor, AccessFlags.ReadWrite);
             node.Builder.AllowGlobalStateModification(true);
 
             // Sample world-space shadows at the scattering point. Screen shadows describe the surface only.
@@ -243,66 +302,35 @@ namespace Tsukuyomi.Rendering
             if (passData.AdditionalShadows)
                 node.Builder.UseTexture(additionalShadow, AccessFlags.Read);
 
-            passData.CameraDepth = cameraDepth;
-            passData.CameraColor = cameraColor;
-            passData.DownsampledDepth = downsampledDepth;
-            passData.VolumetricFog = volumetricFog;
-            passData.BlurTemp = blurTemp;
-            passData.UpsampleComposition = upsampleComposition;
-
-            node.SetRenderFunc(static (state, graphContext) =>
+            var result = node.ColorAttachment(desc, access: AccessFlags.WriteAll);
+            node.SetRenderFunc(static (state, ctx) =>
             {
-                Rect halfViewport = new(0.0f, 0.0f, Mathf.Max(1, (state.Width + 1) / 2), Mathf.Max(1, (state.Height + 1) / 2));
-                Rect fullViewport = new(0.0f, 0.0f, state.Width, state.Height);
-
-                using (new ProfilingScope(graphContext.cmd, _downsampleDepthSampler))
-                {
-                    graphContext.cmd.SetRenderTarget(state.DownsampledDepth, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
-                    graphContext.cmd.SetViewport(halfViewport);
-                    Blitter.BlitTexture(graphContext.cmd, state.CameraDepth, Vector2.one, state.DownsampleDepthMaterial, DownsampleDepthPass);
-                    graphContext.cmd.SetGlobalTexture(DownsampledCameraDepthTextureId, state.DownsampledDepth);
-                }
-
                 SetKeyword(state.VolumetricFogMaterial, "_FOG_SINGLE_SHADOW", state.ShadowCascades == 1);
                 SetKeyword(state.VolumetricFogMaterial, "_FOG_CASCADE_SHADOW", state.ShadowCascades > 1);
-
-                using (new ProfilingScope(graphContext.cmd, _raymarchSampler))
-                {
-                    UpdateVolumetricFogMaterialParameters(state);
-                    graphContext.cmd.SetRenderTarget(state.VolumetricFog, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
-                    graphContext.cmd.SetViewport(halfViewport);
-                    Blitter.BlitTexture(graphContext.cmd, state.DownsampledDepth, Vector2.one, state.VolumetricFogMaterial, VolumetricFogRenderPass);
-                }
-
-                using (new ProfilingScope(graphContext.cmd, _blurSampler))
-                {
-                    int blurIterations = Mathf.Clamp(state.Settings.BlurIterations, 1, 4);
-                    for (int i = 0; i < blurIterations; i++)
-                    {
-                        graphContext.cmd.SetRenderTarget(state.BlurTemp, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
-                        graphContext.cmd.SetViewport(halfViewport);
-                        Blitter.BlitTexture(graphContext.cmd, state.VolumetricFog, Vector2.one, state.VolumetricFogMaterial, VolumetricFogHorizontalBlurPass);
-                        graphContext.cmd.SetRenderTarget(state.VolumetricFog, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
-                        graphContext.cmd.SetViewport(halfViewport);
-                        Blitter.BlitTexture(graphContext.cmd, state.BlurTemp, Vector2.one, state.VolumetricFogMaterial, VolumetricFogVerticalBlurPass);
-                    }
-                }
-
-                using (new ProfilingScope(graphContext.cmd, _upsampleSampler))
-                {
-                    graphContext.cmd.SetGlobalTexture(VolumetricFogTextureId, state.VolumetricFog);
-                    graphContext.cmd.SetRenderTarget(state.UpsampleComposition, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
-                    graphContext.cmd.SetViewport(fullViewport);
-                    Blitter.BlitTexture(graphContext.cmd, state.CameraColor, Vector2.one, state.VolumetricFogMaterial, VolumetricFogDepthAwareUpsampleCompositionPass);
-                }
-
-                using (new ProfilingScope(graphContext.cmd, _compositeSampler))
-                {
-                    graphContext.cmd.SetRenderTarget(state.CameraColor, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
-                    graphContext.cmd.SetViewport(fullViewport);
-                    Blitter.BlitTexture(graphContext.cmd, state.UpsampleComposition, Vector2.one, state.VolumetricFogMaterial, VolumetricFogCopyPass);
-                }
+                UpdateVolumetricFogMaterialParameters(state);
+                ctx.cmd.SetGlobalTexture(DownsampledCameraDepthTextureId, state.DownsampledDepth);
+                Blitter.BlitTexture(ctx.cmd, state.DownsampledDepth, FullUV, state.VolumetricFogMaterial, VolumetricFogRenderPass);
             });
+            return result;
+        }
+
+        private TextureHandle Blur(in FeatureGraphContext context, TextureHandle lowDepth, TextureHandle source,
+            in TextureDesc desc, int pass)
+        {
+            using var node = context.AddRaster<FilterData>(
+                pass == VolumetricFogHorizontalBlurPass ? "Volume Light Horizontal" : "Volume Light Vertical", _blurSampler);
+            node.Data.Material = _volumetricFogMaterial;
+            node.Data.Pass = pass;
+            node.Data.Source = node.ReadTexture(source);
+            node.Data.DownsampledDepth = node.ReadTexture(lowDepth);
+            node.Builder.AllowGlobalStateModification(true);
+            var result = node.ColorAttachment(desc, access: AccessFlags.WriteAll);
+            node.SetRenderFunc(static (data, ctx) =>
+            {
+                ctx.cmd.SetGlobalTexture(DownsampledCameraDepthTextureId, data.DownsampledDepth);
+                Blitter.BlitTexture(ctx.cmd, data.Source, FullUV, data.Material, data.Pass);
+            });
+            return result;
         }
 
         private static Material ResolveMaterial(Material material, Shader shader, string errorMessage)
@@ -326,12 +354,6 @@ namespace Tsukuyomi.Rendering
         {
             return TextureDescriptors.Color2D(Mathf.Max(1, (cameraDescriptor.width + 1) / 2),
                 Mathf.Max(1, (cameraDescriptor.height + 1) / 2), format, name, FilterMode.Bilinear);
-        }
-
-        private static TextureDesc CreateFullDesc(RenderTextureDescriptor cameraDescriptor, string name)
-        {
-            return TextureDescriptors.Color2D(cameraDescriptor.width, cameraDescriptor.height,
-                cameraDescriptor.graphicsFormat, name, FilterMode.Bilinear);
         }
 
         // RenderGraph pools the pass data. Each scheduled camera gets its own immutable light snapshot.

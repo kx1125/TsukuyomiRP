@@ -8,7 +8,10 @@
 // Upsamples the given texture using both the downsampled and full resolution depth information.
 float4 DepthAwareUpsample(float2 uv, TEXTURE2D_X(textureToUpsample))
 {
-    float2 downsampledTexelSize = _DownsampledCameraDepthTexture_TexelSize.xy;
+    float fullResDepth = SampleSceneDepth(uv);
+    float2 downsampledTexelSize = rcp(ceil(_ScaledScreenParams.xy * 0.5));
+    // Keep each pair of full-resolution pixels aligned to one half-resolution texel.
+    uv *= 0.5 * _ScaledScreenParams.xy * downsampledTexelSize;
     float2 downsampledTopLeftCornerUv = uv - (downsampledTexelSize * 0.5);
     float2 uvs[4] =
     {
@@ -29,7 +32,6 @@ float4 DepthAwareUpsample(float2 uv, TEXTURE2D_X(textureToUpsample))
     downsampledDepths.w = SampleDownsampledSceneDepth(uvs[3]);
 #endif
 
-    float fullResDepth = SampleSceneDepth(uv);
     float fullResLinearEyeDepth = LinearEyeDepthConsiderProjection(fullResDepth);
     float relativeDepthThreshold = fullResLinearEyeDepth * 0.1;
     

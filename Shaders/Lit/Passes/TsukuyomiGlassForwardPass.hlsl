@@ -7,10 +7,17 @@
     #define _SURFACE_TYPE_TRANSPARENT 1
 #endif
 
+// Transparent surfaces have no matching depth/normal entry in the opaque SSR buffer.
+#ifndef _SCREENSPACEREFLECTIONS_OFF
+    #define _SCREENSPACEREFLECTIONS_OFF 1
+#endif
+
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Material/TsukuyomiGlassInput.hlsl"
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiLightingPBR.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/ProjectionUtils.hlsl"
 
 #if defined(LOD_FADE_CROSSFADE)
     #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/LODCrossFade.hlsl"
@@ -184,11 +191,16 @@ float2 GlassComputeSphereRefractedUv(
     float3 normalWS,
     float3 viewDirectionWS)
 {
+#if defined(_GLASS_NO_DEPTH)
+    return screenUv;
+#else
+    if (_Thickness <= 1e-5 || _IndexOfRefraction <= 1.0) return screenUv;
     GlassRefractionModelResult refraction = GlassRefractionModelSphere(
         viewDirectionWS, positionWS, normalWS, _IndexOfRefraction, _Thickness);
 
     float rawBackgroundDepth = SampleSceneDepth(screenUv);
-    float backgroundEyeDepth = LinearEyeDepth(rawBackgroundDepth, _ZBufferParams);
+    if (!TsukuyomiHasSceneDepth(rawBackgroundDepth)) return screenUv;
+    float backgroundEyeDepth = LinearEyeDepthConsiderProjection(rawBackgroundDepth);
     float3 exitPositionVS = TransformWorldToView(refraction.positionWS);
     float3 refractedRayVS = TransformWorldToViewDir(refraction.rayWS, false);
     float rayLengthSq = dot(refraction.rayWS, refraction.rayWS);
@@ -205,8 +217,12 @@ float2 GlassComputeSphereRefractedUv(
     float4 refractedPositionCS = TransformWorldToHClip(refractedPositionWS);
     float4 refractedScreenPosition = ComputeScreenPos(refractedPositionCS);
     float2 refractedUv = refractedScreenPosition.xy / max(refractedScreenPosition.w, 1e-5);
-    bool validUv = all(refractedUv == refractedUv) && all(abs(refractedUv) < 10000.0);
-    return validRay && validUv ? refractedUv : screenUv;
+    if (!validRay || refractedPositionCS.w <= 1e-5 || !TsukuyomiInsideScreen(refractedUv)) return screenUv;
+    // Reject foreground silhouettes before reading the opaque color.
+    float candidateDepth = SampleSceneDepth(refractedUv);
+    return TsukuyomiHasSceneDepth(candidateDepth) &&
+        LinearEyeDepthConsiderProjection(candidateDepth) > -TransformWorldToView(positionWS).z ? refractedUv : screenUv;
+#endif
 }
 
 half3 GlassSampleTransmission(
@@ -367,9 +383,13 @@ void GlassForwardFragment(GlassVaryings input, out half4 outColor : SV_Target0)
     InputData inputData;
     GlassInitializeInputData(input, surfaceData.normalTS, inputData);
     SETUP_DEBUG_TEXTURE_DATA(inputData, UNDO_TRANSFORM_TEX(input.uv, _BaseMap));
+#if defined(_SPECULARHIGHLIGHTS_OFF)
+    half3 directSpecularLighting = 0.0h;
+#else
     GlassInitializeBakedGIData(input, inputData);
 
     half3 directSpecularLighting = GlassEvaluateDirectSpecular(inputData, surfaceData);
+#endif
 #if !defined(_REFRACTION_OFF)
     half3 transmission = GlassSampleTransmission(
         inputData.normalizedScreenSpaceUV,
@@ -396,9 +416,18 @@ void GlassForwardFragment(GlassVaryings input, out half4 outColor : SV_Target0)
 #endif
 
 #if defined(_REFRACTION_OFF)
+#if defined(_GLASS_PRESERVE_HIGHLIGHTS)
+    // Premultiply the mirror coverage only. Highlights attenuate in fog but add no extra fog color.
+    half coverage = transmissionOpacity * reflectionMask;
+    half3 surface = TsukuyomiFoggedColor(environmentReflection, inputData.fogCoord) * coverage;
+    half3 highlights = TsukuyomiCompositeTransmission(matCap + directSpecularLighting,
+        0.0h, 1.0h, -TransformWorldToView(inputData.positionWS).z);
+    outColor = half4(surface + highlights * transmissionOpacity, coverage);
+#else
     half3 color = environmentReflection + matCap + directSpecularLighting;
     color = TsukuyomiFoggedColor(color, inputData.fogCoord);
     outColor = half4(color, transmissionOpacity * reflectionMask);
+#endif
 #else
     half3 color = lerp(transmission, environmentReflection + matCap, reflectionMask)
         + directSpecularLighting;

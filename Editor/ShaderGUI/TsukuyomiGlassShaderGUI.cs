@@ -77,8 +77,11 @@ namespace Tsukuyomi.Rendering.Editor.ShaderGUI
                 bool disableRefractionSettings = refraction != null
                     && !refraction.hasMixedValue
                     && refraction.floatValue < 0.5f;
+                using (new EditorGUI.DisabledScope(refraction != null && !refraction.hasMixedValue && !disableRefractionSettings))
+                    DrawProperty("_PreserveHighlights", "Independent Highlights");
                 using (new EditorGUI.DisabledScope(disableRefractionSettings))
                 {
+                    DrawProperty("_NoRefractionDepth", "No Depth Texture");
                     DrawProperty("_IndexOfRefraction", "Index Of Refraction");
                     DrawProperty("_Thickness", "Sphere Thickness (World Units)");
                     DrawProperty("_Absorption", "Absorption");
@@ -171,7 +174,10 @@ namespace Tsukuyomi.Rendering.Editor.ShaderGUI
         {
             bool refractionEnabled = material.GetFloat("_RefractionEnabled") > 0.5f;
             SetKeyword(material, "_NORMALMAP", material.GetTexture("_BumpMap") != null);
+            bool highlights = !refractionEnabled && material.GetFloat("_PreserveHighlights") > 0.5f;
             SetKeyword(material, "_REFRACTION_OFF", !refractionEnabled);
+            SetKeyword(material, "_GLASS_NO_DEPTH", refractionEnabled && material.GetFloat("_NoRefractionDepth") > 0.5f);
+            SetKeyword(material, "_GLASS_PRESERVE_HIGHLIGHTS", highlights);
             SetKeyword(material, "_MATCAP_ON",
                 material.GetTexture("_MatCapMap") != null && material.GetFloat("_MatCapIntensity") > 0.0f);
             SetKeyword(material, "_SPECULARHIGHLIGHTS_OFF", material.GetFloat("_SpecularHighlights") == 0.0f);
@@ -179,7 +185,7 @@ namespace Tsukuyomi.Rendering.Editor.ShaderGUI
             SetKeyword(material, "_RECEIVE_SHADOWS_OFF", material.GetFloat("_ReceiveShadows") == 0.0f);
 
             material.SetOverrideTag("RenderType", "Transparent");
-            material.SetFloat("_SrcBlend", refractionEnabled ? (float)BlendMode.One : (float)BlendMode.SrcAlpha);
+            material.SetFloat("_SrcBlend", refractionEnabled || highlights ? (float)BlendMode.One : (float)BlendMode.SrcAlpha);
             material.SetFloat("_DstBlend", refractionEnabled ? (float)BlendMode.Zero : (float)BlendMode.OneMinusSrcAlpha);
             material.SetFloat("_ZWrite", 0.0f);
             material.renderQueue = (int)RenderQueue.Transparent + Mathf.Clamp((int)material.GetFloat("_QueueOffset"), -50, 50);

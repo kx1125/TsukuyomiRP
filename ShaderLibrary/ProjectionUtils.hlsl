@@ -20,4 +20,18 @@ float LinearEyeDepthConsiderProjection(float rawDepth)
     return lerp(perspectiveDepth, orthographicDepth, unity_OrthoParams.w);
 }
 
+bool TsukuyomiHasSceneDepth(float rawDepth)
+{
+#if UNITY_REVERSED_Z
+    return rawDepth > 0.0 && rawDepth <= 1.0;
+#else
+    return rawDepth >= 0.0 && rawDepth < 1.0;
+#endif
+}
+
+bool TsukuyomiInsideScreen(float2 uv)
+{
+    return all(uv > 0.0) && all(uv < 1.0);
+}
+
 #endif

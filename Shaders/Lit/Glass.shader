@@ -10,6 +10,8 @@ Shader "TsukuyomiRP/Lit/Glass"
         [Normal] _BumpMap("Normal Map", 2D) = "bump" {}
 
         [Toggle] _RefractionEnabled("Enable Refraction", Float) = 1.0
+        [Toggle(_GLASS_NO_DEPTH)] _NoRefractionDepth("No Depth Texture", Float) = 0
+        [Toggle(_GLASS_PRESERVE_HIGHLIGHTS)] _PreserveHighlights("Independent Highlights", Float) = 0
         _IndexOfRefraction("Index Of Refraction", Range(1.0, 2.5)) = 1.5
         _Thickness("Sphere Thickness (World Units)", Range(0.0, 10.0)) = 0.25
         _Absorption("Absorption", Range(0.0, 1.0)) = 0.35
@@ -77,7 +79,8 @@ Shader "TsukuyomiRP/Lit/Glass"
             #pragma fragment GlassForwardFragment
 
             #pragma shader_feature_local _NORMALMAP
-            #pragma shader_feature_local_fragment _REFRACTION_OFF
+            #pragma shader_feature_local_fragment _ _REFRACTION_OFF _GLASS_NO_DEPTH
+            #pragma shader_feature_local_fragment _GLASS_PRESERVE_HIGHLIGHTS
             #pragma shader_feature_local_fragment _MATCAP_ON
             #pragma shader_feature_local_fragment _SPECULARHIGHLIGHTS_OFF
             #pragma shader_feature_local_fragment _ENVIRONMENTREFLECTIONS_OFF

@@ -11,6 +11,9 @@ The `6.7` branch uses tags of the form `6.7/vX.Y.Z`. The package version contain
 
 ### Fixed
 
+- Use URP 17.7 slope and per-slice caster bias, limit PCSS taps to their own tile, and preserve native shadows for unselected casters and punctual lights.
+- Coordinate screen shadow ownership with the native Renderer Feature, reset bindings before transparents, and skip unused penumbra textures.
+- Trace contact shadows relative to the camera, bound every compute thread and use sampled single-channel UAV formats. See the [shadow guide](Documentation~/ShadowValidation.md).
 - Avoid duplicate GTAO, tonemapping and Bloom work when the native producer runs. Release custom AO bindings after use and keep Diffusion independent.
 - Correct pre-exposure of reflected color and volume lighting. Allow planar reflection materials that declare the local keyword.
 - Fix the additional vertex lights variant of PBR and the SpecularPBR DepthNormals dependency.

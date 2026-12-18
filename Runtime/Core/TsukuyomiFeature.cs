@@ -23,8 +23,30 @@ namespace Tsukuyomi.Rendering
             Retire(); ResetConfiguration();
             if (!_renderingContext) DisposeRetired();
         }
+        [System.NonSerialized] private IPunctualShadowCull _shadowCull;
+        [System.NonSerialized] private Camera _cullingCamera;
+
+        public override void OnCameraPreCull(ScriptableRenderer renderer, in CameraData cameraData)
+        {
+            RestoreCull();
+            if (_session == null || !isActive || _suspended || !Profile ||
+                ConfigurationChanged(Profile.SwitchSignature())) return;
+            _shadowCull = _session.Find<IPunctualShadowCull>();
+            _cullingCamera = cameraData.camera;
+            try { _shadowCull?.BeforeCull(_cullingCamera); }
+            catch { RestoreCull(); throw; }
+        }
+
+        private void RestoreCull()
+        {
+            _shadowCull?.AfterCull(_cullingCamera);
+            _shadowCull = null;
+            _cullingCamera = null;
+        }
+
         public override void AddRenderPasses(ScriptableRenderer renderer, ref RenderingData renderingData)
         {
+            RestoreCull();
             using var sample = PassProfiling.Enqueue.Measure();
             if (!isActive || _suspended)
             {
@@ -58,11 +80,13 @@ namespace Tsukuyomi.Rendering
         private void BeginContext(ScriptableRenderContext context, List<Camera> cameras) => _renderingContext = true;
         private void EndCamera(ScriptableRenderContext context, Camera camera)
         {
+            if (ReferenceEquals(camera, _cullingCamera)) RestoreCull();
             _session?.EndCamera(camera);
             foreach (var session in _retired) session.EndCamera(camera);
         }
         private void EndContext(ScriptableRenderContext context, List<Camera> cameras)
         {
+            RestoreCull();
             _renderingContext = false;
             // A removed camera need not render again to release its resources. Likewise, a Profile
             // edit/switch must retire the old snapshot even when no camera enqueues this feature.
@@ -78,6 +102,7 @@ namespace Tsukuyomi.Rendering
         }
         private void ReleaseRuntime()
         {
+            RestoreCull();
             _renderingContext = false;
             Retire(); ResetConfiguration(); DisposeRetired();
         }

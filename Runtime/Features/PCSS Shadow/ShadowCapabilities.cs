@@ -19,6 +19,13 @@ namespace Tsukuyomi.Rendering
         bool Active { get; }
         void Deactivate(Camera camera);
     }
+    // Only the shadow owner may widen a punctual shadow mask during the native cull.
+    internal interface IPunctualShadowCull
+    {
+        void BeforeCull(Camera camera);
+        void AfterCull(Camera camera);
+    }
+
     public static class ShadowDependencies
     {
         public const string Contact = "tsukuyomi.contact-shadow";

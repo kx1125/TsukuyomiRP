@@ -27,14 +27,19 @@ namespace Tsukuyomi.Rendering
         private static readonly int LightDirectionId = Shader.PropertyToID("_LightDirection");
         private static readonly int LightPositionId = Shader.PropertyToID("_LightPosition");
 
-        private readonly Matrix4x4[] _shadowMatrixArray = new Matrix4x4[MaxShadowCount];
-        private readonly Vector4[] _shadowMapRectArray = new Vector4[MaxShadowCount];
-        private readonly float[] _shadowCasterIdArray = new float[MaxShadowCount];
-        private readonly Vector4[] _shadowBiasArray = new Vector4[MaxShadowCount];
-        private readonly Vector4[] _perObjPcssParams0 = new Vector4[MaxShadowCount];
-        private readonly Vector4[] _perObjPcssParams1 = new Vector4[MaxShadowCount];
-        private readonly Vector4[] _perObjPcssProjs = new Vector4[MaxShadowCount];
-        private readonly TsukuyomiShadowCasterManager _casterManager = new();
+        // Reused by the camera's ContextContainer and kept alive through graph execution.
+        internal sealed class SliceData : ContextItem
+        {
+            internal readonly Matrix4x4[] _shadowMatrixArray = new Matrix4x4[MaxShadowCount];
+            internal readonly Vector4[] _shadowMapRectArray = new Vector4[MaxShadowCount];
+            internal readonly float[] _shadowCasterIdArray = new float[MaxShadowCount];
+            internal readonly Vector4[] _shadowBiasArray = new Vector4[MaxShadowCount];
+            internal readonly Vector4[] _perObjPcssParams0 = new Vector4[MaxShadowCount];
+            internal readonly Vector4[] _perObjPcssParams1 = new Vector4[MaxShadowCount];
+            internal readonly Vector4[] _perObjPcssProjs = new Vector4[MaxShadowCount];
+            internal readonly TsukuyomiShadowCasterManager _casterManager = new();
+            public override void Reset() { }
+        }
 
         private bool _enabled;
         private bool _pcssEnabled;
@@ -69,6 +74,17 @@ namespace Tsukuyomi.Rendering
             return _settings.Enabled;
         }
 
+        internal static bool HasShadowLight(UniversalLightData lights, UniversalShadowData shadows)
+        {
+            int index = lights.mainLightIndex;
+            if (!shadows.supportsMainLightShadows || index < 0 || index >= lights.visibleLights.Length ||
+                shadows.bias == null || index >= shadows.bias.Count)
+                return false;
+
+            var light = lights.visibleLights[index];
+            return light.light && light.lightType == LightType.Directional && light.light.shadows != LightShadows.None;
+        }
+
         public void Dispose()
         {
         }
@@ -82,14 +98,15 @@ namespace Tsukuyomi.Rendering
             UniversalLightData lightData = frameData.Get<UniversalLightData>();
             UniversalShadowData shadowData = frameData.Get<UniversalShadowData>();
 
-            _enabled = _settings.Enabled && !cameraData.isPreviewCamera;
+            var slices = frameData.GetOrCreate<SliceData>();
+            _enabled = _settings.Enabled && !cameraData.isPreviewCamera && HasShadowLight(lightData, shadowData);
             if (_enabled)
             {
-                _casterManager.Cull(cameraData, lightData, MaxShadowCount, _settings.ShadowLengthOffset);
-                SetupShadowMap();
+                slices._casterManager.Cull(cameraData, lightData, MaxShadowCount, _settings.ShadowLengthOffset);
+                SetupShadowMap(slices._casterManager.VisibleCount);
             }
 
-            if (!_enabled || _casterManager.VisibleCount <= 0 || !_hasShadowMapDescriptor)
+            if (!_enabled || slices._casterManager.VisibleCount <= 0 || !_hasShadowMapDescriptor)
             {
                 using var builder = renderGraph.AddRasterRenderPass("Tsukuyomi Per Object Shadow (Clear)", out PassData passData, profilingSampler);
                 builder.AllowPassCulling(false);
@@ -104,7 +121,7 @@ namespace Tsukuyomi.Rendering
             TextureHandle shadowTexture;
             using (var builder = renderGraph.AddRasterRenderPass("Tsukuyomi Per Object Shadowmap", out PassData passData, profilingSampler))
             {
-                InitPassData(passData, lightData, shadowData);
+                InitPassData(passData, slices, lightData, shadowData);
                 passData.ShadowmapTexture = UniversalRenderer.CreateRenderGraphTexture(renderGraph, _shadowMapDescriptor, "_PerObjSceneShadowMap", false);
                 builder.SetRenderAttachmentDepth(passData.ShadowmapTexture);
                 builder.AllowPassCulling(false);
@@ -118,7 +135,7 @@ namespace Tsukuyomi.Rendering
 
             using (var builder = renderGraph.AddRasterRenderPass("Tsukuyomi Set Per Object Shadow Globals", out PassData passData, profilingSampler))
             {
-                InitPassData(passData, lightData, shadowData);
+                InitPassData(passData, slices, lightData, shadowData);
                 passData.ShadowmapTexture = shadowTexture;
                 builder.UseTexture(shadowTexture, AccessFlags.Read);
                 builder.SetGlobalTextureAfterPass(shadowTexture, ShadowMapId);
@@ -137,14 +154,16 @@ namespace Tsukuyomi.Rendering
                     ? resourceData.activeColorTexture : resourceData.activeDepthTexture);
         }
 
-        private void SetupShadowMap()
+        private void SetupShadowMap(int visibleCount)
         {
-            if (!_enabled || _casterManager.VisibleCount <= 0)
+            _hasShadowMapDescriptor = false;
+            if (visibleCount <= 0)
                 return;
 
             _tileResolution = Mathf.Max(1, (int)_settings.TileResolution);
-            _shadowMapSizeInTile = Mathf.CeilToInt(Mathf.Sqrt(_casterManager.VisibleCount));
+            _shadowMapSizeInTile = Mathf.CeilToInt(Mathf.Sqrt(visibleCount));
             int shadowRTSize = _shadowMapSizeInTile * _tileResolution;
+            if (shadowRTSize > SystemInfo.maxTextureSize) return;
             _shadowMapDescriptor = CreateShadowMapDescriptor(shadowRTSize, shadowRTSize, _settings.DepthBits);
             _hasShadowMapDescriptor = true;
         }
@@ -194,21 +213,21 @@ namespace Tsukuyomi.Rendering
         }
 
 
-        private void InitPassData(PassData passData, UniversalLightData lightData, UniversalShadowData shadowData)
+        private void InitPassData(PassData passData, SliceData slices, UniversalLightData lightData, UniversalShadowData shadowData)
         {
-            passData.Pass = this;
+            passData.AtlasSize = _shadowMapDescriptor.width;
             passData.LightData = lightData;
             passData.ShadowData = shadowData;
-            passData.CasterManager = _casterManager;
+            passData.CasterManager = slices._casterManager;
             passData.ShadowMapSizeInTile = _shadowMapSizeInTile;
             passData.TileResolution = _tileResolution;
-            passData.ShadowMatrixArray = _shadowMatrixArray;
-            passData.ShadowMapRectArray = _shadowMapRectArray;
-            passData.ShadowCasterIdArray = _shadowCasterIdArray;
-            passData.ShadowBiasArray = _shadowBiasArray;
-            passData.PerObjPcssParams0 = _perObjPcssParams0;
-            passData.PerObjPcssParams1 = _perObjPcssParams1;
-            passData.PerObjPcssProjs = _perObjPcssProjs;
+            passData.ShadowMatrixArray = slices._shadowMatrixArray;
+            passData.ShadowMapRectArray = slices._shadowMapRectArray;
+            passData.ShadowCasterIdArray = slices._shadowCasterIdArray;
+            passData.ShadowBiasArray = slices._shadowBiasArray;
+            passData.PerObjPcssParams0 = slices._perObjPcssParams0;
+            passData.PerObjPcssParams1 = slices._perObjPcssParams1;
+            passData.PerObjPcssProjs = slices._perObjPcssProjs;
             passData.PcssSettings = _pcssSettings;
             passData.PcssEnabled = _pcssEnabled;
         }
@@ -216,24 +235,27 @@ namespace Tsukuyomi.Rendering
         private static void RenderShadowMap(RasterCommandBuffer cmd, PassData data)
         {
             cmd.ClearRenderTarget(true, false, Color.clear, 1.0f, 0);
-            cmd.SetGlobalDepthBias(1.0f, 2.5f);
             CoreUtils.SetKeyword(cmd, ShaderKeywordStrings.CastingPunctualLightShadow, false);
 
             int mainLightIndex = data.LightData.mainLightIndex;
             VisibleLight mainLight = data.LightData.visibleLights[mainLightIndex];
 
+            float slope = ShadowUtils.GetSlopeScaleDepthBias(ref mainLight, data.ShadowData, mainLightIndex);
+            cmd.SetGlobalDepthBias(1.0f, slope);
+
             for (int i = 0; i < data.CasterManager.VisibleCount; i++)
             {
                 data.CasterManager.GetMatrices(i, out Matrix4x4 viewMatrix, out Matrix4x4 projectionMatrix);
 
-                Vector4 shadowBias = ShadowUtils.GetShadowBias(ref mainLight, mainLightIndex, data.ShadowData, projectionMatrix, data.Pass._shadowMapDescriptor.width);
+                // The scissor trims coverage only. Texel spacing follows the full slice viewport.
+                Vector4 shadowBias = ShadowUtils.GetShadowBias(ref mainLight, mainLightIndex, data.ShadowData, projectionMatrix, data.TileResolution);
                 data.ShadowBiasArray[i] = shadowBias;
                 SetupShadowCasterConstants(cmd, ref mainLight, shadowBias);
 
                 Vector2Int tilePos = new(i % data.ShadowMapSizeInTile, i / data.ShadowMapSizeInTile);
                 DrawShadow(cmd, data, i, tilePos, viewMatrix, projectionMatrix);
-                data.ShadowMatrixArray[i] = data.Pass.GetShadowMatrix(tilePos, viewMatrix, projectionMatrix);
-                data.ShadowMapRectArray[i] = data.Pass.GetShadowMapRect(tilePos);
+                data.ShadowMatrixArray[i] = GetShadowMatrix(data.ShadowMapSizeInTile, tilePos, viewMatrix, projectionMatrix);
+                data.ShadowMapRectArray[i] = GetShadowMapRect(data.ShadowMapSizeInTile, tilePos);
                 data.ShadowCasterIdArray[i] = data.CasterManager.GetId(i);
             }
 
@@ -261,8 +283,8 @@ namespace Tsukuyomi.Rendering
 
         private static void SetupShadowGlobalVariables(RasterCommandBuffer cmd, PassData data)
         {
-            int width = data.Pass._shadowMapDescriptor.width;
-            int height = data.Pass._shadowMapDescriptor.height;
+            int width = data.AtlasSize;
+            int height = data.AtlasSize;
             float invWidth = 1.0f / width;
             float invHeight = 1.0f / height;
 
@@ -315,7 +337,7 @@ namespace Tsukuyomi.Rendering
             cmd.SetGlobalVectorArray(PerObjPcssProjsId, data.PerObjPcssProjs);
         }
 
-        private Matrix4x4 GetShadowMatrix(Vector2Int tilePos, Matrix4x4 viewMatrix, Matrix4x4 projectionMatrix)
+        private static Matrix4x4 GetShadowMatrix(int tiles, Vector2Int tilePos, Matrix4x4 viewMatrix, Matrix4x4 projectionMatrix)
         {
             if (SystemInfo.usesReversedZBuffer)
             {
@@ -325,7 +347,7 @@ namespace Tsukuyomi.Rendering
                 projectionMatrix.m23 = -projectionMatrix.m23;
             }
 
-            float oneOverTileCount = 1.0f / _shadowMapSizeInTile;
+            float oneOverTileCount = 1.0f / tiles;
             Matrix4x4 textureScaleAndBias = Matrix4x4.identity;
             textureScaleAndBias.m00 = 0.5f * oneOverTileCount;
             textureScaleAndBias.m11 = 0.5f * oneOverTileCount;
@@ -336,14 +358,14 @@ namespace Tsukuyomi.Rendering
             return textureScaleAndBias * projectionMatrix * viewMatrix;
         }
 
-        private Vector4 GetShadowMapRect(Vector2Int tilePos)
+        private static Vector4 GetShadowMapRect(int tiles, Vector2Int tilePos)
         {
-            return new Vector4(tilePos.x, tilePos.x + 1, tilePos.y, tilePos.y + 1) / _shadowMapSizeInTile;
+            return new Vector4(tilePos.x, tilePos.x + 1, tilePos.y, tilePos.y + 1) / tiles;
         }
 
         private sealed class PassData
         {
-            public TsukuyomiPerObjectShadowCasterPass Pass;
+            public int AtlasSize;
             public TextureHandle ShadowmapTexture;
             public UniversalLightData LightData;
             public UniversalShadowData ShadowData;
@@ -363,9 +385,3 @@ namespace Tsukuyomi.Rendering
 
     }
 }
-
-
-
-
-
-

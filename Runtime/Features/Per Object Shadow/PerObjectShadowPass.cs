@@ -41,7 +41,9 @@ namespace Tsukuyomi.Rendering
         }
         public override void PrepareRecording(in PassCameraContext context, ref RenderingData data)
         {
-            Active = !context.Frame.CameraData.isPreviewCamera && _pass.Configure(this, context.Volumes?.GetComponent<TsukuyomiPerObjectShadowVolume>(),
+            Active = !context.Frame.CameraData.isPreviewCamera &&
+                TsukuyomiPerObjectShadowCasterPass.HasShadowLight(context.Frame.LightData, context.Frame.URPFrameData.Get<UniversalShadowData>()) &&
+                _pass.Configure(this, context.Volumes?.GetComponent<TsukuyomiPerObjectShadowVolume>(),
                 context.Find<IPcssShadowSettingsProvider>()?.ShadowSettings ?? default);
             if (Active)
             {

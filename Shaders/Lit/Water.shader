@@ -2,6 +2,8 @@ Shader "TsukuyomiRP/Lit/Water"
 {
     Properties
     {
+        [Header(Camera Inputs)]
+        [Enum(Full,0,Color And Depth,1,Color Only,2,Surface Only,3)] _WaterInputs("Available Textures", Float) = 0
         [Header(Water)]
         [Normal][NoScaleOffset] _WaterNormal("Normal", 2D) = "bump" {}
         _NormalScale("Normal Scale", Range(0, 2)) = 1
@@ -13,6 +15,7 @@ Shader "TsukuyomiRP/Lit/Water"
         _ScatteringStrength("Scattering Strength", Range(0, 2)) = 0.65
         _RefractionStrength("Refraction Strength", Range(0, 0.1)) = 0.02
         _RefractionDepth("Refraction Depth Fade", Range(0.01, 20)) = 2
+        [Toggle(_WATER_SHADOW_TINT)] _ShadowTintEnabled("Tint Shadowed Waves", Float) = 0
         _ShadowCol("Shadow Color", Color) = (0.2, 0.2, 0.2, 1)
 
         [Header(Reflection)]
@@ -55,6 +58,7 @@ Shader "TsukuyomiRP/Lit/Water"
         _CausticsDistortion("Caustics Distortion", Range(0, 0.1)) = 0.02
 
         [Enum(UnityEngine.Rendering.CullMode)] _Cull("Render Face", Float) = 2
+        [HideInInspector] _WaterLastQueue("Last Managed Queue", Float) = -1
         _QueueOffset("Queue Offset", Range(-50, 50)) = 0
     }
 
@@ -80,6 +84,8 @@ Shader "TsukuyomiRP/Lit/Water"
             #pragma fragment WaterForwardFragment
             #pragma shader_feature_local_vertex _WATER_VERTEX_WAVES
             #pragma shader_feature_local_fragment _CAUSTICS_ON
+            #pragma shader_feature_local_fragment _ _WATER_COLOR_DEPTH _WATER_COLOR_ONLY _WATER_SURFACE_ONLY
+            #pragma shader_feature_local_fragment _WATER_SHADOW_TINT
             #pragma shader_feature_local_fragment _SPECULARHIGHLIGHTS_OFF
             #pragma shader_feature_local_fragment _ENVIRONMENTREFLECTIONS_OFF
             #pragma multi_compile_local_fragment _ _TSUKUYOMI_PLANAR_REFLECTION
@@ -105,5 +111,6 @@ Shader "TsukuyomiRP/Lit/Water"
             ENDHLSL
         }
     }
+    CustomEditor "Tsukuyomi.Rendering.Editor.ShaderGUI.TsukuyomiWaterShaderGUI"
     FallBack "Hidden/Universal Render Pipeline/FallbackError"
 }

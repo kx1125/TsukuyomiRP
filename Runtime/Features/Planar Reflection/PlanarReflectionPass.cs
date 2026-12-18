@@ -29,9 +29,32 @@ namespace Tsukuyomi.Rendering
         private readonly PlanarReflectionPass _defaults;
         private readonly PlanarReceiver _receiver = new();
         public TsukuyomiPlanarReflectionPass(PlanarReflectionPass settings) => _defaults = settings;
-        public override void Build(PassPlanBuilder plan) => plan.Add(this, RenderPassEvent.BeforeRenderingOpaques - 1);
+        private bool _recorded;
+
+        public override void Build(PassPlanBuilder plan)
+        {
+            // Run after world shadow atlases and before AO, screen-space shadows and GBuffer.
+            const RenderPassEvent stage = RenderPassEvent.BeforeRenderingPrePasses - 1;
+            var draw = plan.Add(this, stage);
+            plan.After(plan.AddNative(new RestoreCamera(this), stage, () => _configured), draw);
+        }
+
+        private sealed class RestoreCamera : ScriptableRenderPass
+        {
+            private readonly TsukuyomiPlanarReflectionPass _owner;
+            internal RestoreCamera(TsukuyomiPlanarReflectionPass owner) => _owner = owner;
+            public override void RecordRenderGraph(RenderGraph graph, ContextContainer frame)
+            {
+                if (!_owner._recorded) return;
+                var resources = frame.Get<UniversalResourceData>();
+                TsukuyomiCameraBridge.Restore(graph, frame, resources.activeColorTexture.IsValid()
+                    ? resources.activeColorTexture : resources.activeDepthTexture);
+            }
+        }
+
         public void BeforeCull(in CameraData data, ResourceHub resources)
         {
+            _recorded = false;
             _configured = data.camera && !data.isPreviewCamera && data.cameraType != CameraType.Reflection
                 && data.renderType == CameraRenderType.Base && Configure(_defaults, data.camera, resources);
             if (!_configured) ClearGlobals();
@@ -56,7 +79,8 @@ namespace Tsukuyomi.Rendering
         private static readonly int LegacyMisspelledTextureId = Shader.PropertyToID(LegacyMisspelledTextureName);
         private static readonly int TexelSizeId = Shader.PropertyToID("_TsukuyomiPlanarReflectionTexelSize");
         private static readonly int EnabledId = Shader.PropertyToID("_TsukuyomiPlanarReflectionEnabled");
-        private static readonly int WorldSpaceCameraPosId = Shader.PropertyToID("_WorldSpaceCameraPos");
+        private GlobalKeyword _screenGI;
+        public override void Initialize() => _screenGI = GlobalKeyword.Create("_TSUKUYOMI_SCREEN_SPACE_GLOBAL_ILLUMINATION");
 
         private readonly List<ShaderTagId> _shaderTagIds = new();
         private readonly Plane[] _reflectionCullingPlanes = new Plane[FrustumPlaneCount];
@@ -106,15 +130,19 @@ namespace Tsukuyomi.Rendering
 
         private sealed class RenderData
         {
-            public Vector3 CameraPosition;
+            public TextureHandle Target;
+            public UniversalCameraData Camera;
+            public UniversalGlobalShaderData Globals;
+            public GlobalKeyword ScreenGI;
+            public UniversalLightData Lights;
+            public RenderingMode Mode;
+            public bool InvertCulling;
             public Matrix4x4 ReflectionView;
             public Matrix4x4 SkyboxProjection;
             public Matrix4x4 ReflectionProjection;
             public Vector3 ReflectedCameraPosition;
             public RendererListHandle RendererList;
             public RendererListHandle SkyboxRendererList;
-            public Matrix4x4 CameraView;
-            public Matrix4x4 CameraProjection;
             public Rect ReflectionViewport;
             public Rect CameraViewport;
             public Vector4 TexelSize;
@@ -134,6 +162,11 @@ namespace Tsukuyomi.Rendering
             }
 
             RenderTextureDescriptor cameraDescriptor = context.CameraData.cameraTargetDescriptor;
+            if (cameraDescriptor.width < 1 || cameraDescriptor.height < 1 || !float.IsFinite(_renderTextureScale))
+            {
+                RecordClear(context);
+                return;
+            }
             int width = Mathf.Max(1, Mathf.RoundToInt(cameraDescriptor.width * _renderTextureScale));
             int height = Mathf.Max(1, Mathf.RoundToInt(cameraDescriptor.height * _renderTextureScale));
 
@@ -148,10 +181,14 @@ namespace Tsukuyomi.Rendering
                 planeNormal = -planeNormal;
 
             Matrix4x4 reflectionMatrix = CalculateReflectionMatrix(planeNormal, planePosition);
-            Matrix4x4 reflectionView = camera.worldToCameraMatrix * reflectionMatrix;
-            Matrix4x4 skyboxProjection = camera.projectionMatrix;
+            Matrix4x4 reflectionView = context.CameraData.GetViewMatrix() * reflectionMatrix;
+            Matrix4x4 skyboxProjection = context.CameraData.GetProjectionMatrix();
             Vector4 clipPlane = CameraSpacePlane(reflectionView, planePosition, planeNormal, _plane.clipPlaneOffset, 1.0f);
-            Matrix4x4 reflectionProjection = CalculateObliqueMatrix(skyboxProjection, clipPlane);
+            if (!TryObliqueMatrix(skyboxProjection, clipPlane, out Matrix4x4 reflectionProjection))
+            {
+                RecordClear(context);
+                return;
+            }
             Vector3 reflectedCameraPosition = reflectionMatrix.MultiplyPoint(context.CameraData.worldSpaceCameraPos);
 
             Matrix4x4 reflectionViewProjection = reflectionProjection * reflectionView;
@@ -161,6 +198,14 @@ namespace Tsukuyomi.Rendering
             for (int i = 0; i < FrustumPlaneCount; i++)
                 cullingParameters.SetCullingPlane(i, _reflectionCullingPlanes[i]);
 
+            // Never reuse the original camera's occlusion visibility or request another shadow cull.
+#pragma warning disable CS0618
+            cullingParameters.cullingOptions &= ~(CullingOptions.OcclusionCull | CullingOptions.ShadowCasters);
+#pragma warning restore CS0618
+            var lod = cullingParameters.lodParameters;
+            lod.cameraPosition = reflectedCameraPosition;
+            lod.cameraPixelHeight = height;
+            cullingParameters.lodParameters = lod;
             cullingParameters.origin = reflectedCameraPosition;
             cullingParameters.cullingMask = unchecked((uint)_layerMask);
 
@@ -209,13 +254,17 @@ namespace Tsukuyomi.Rendering
             if (resourceData.additionalShadowsTexture.IsValid())
                 context.Builder.UseTexture(resourceData.additionalShadowsTexture, AccessFlags.Read);
 
-            passData.CameraView = context.CameraData.GetViewMatrix();
-            passData.CameraProjection = context.CameraData.GetProjectionMatrix();
+            passData.Target = reflectionColor;
+            passData.Camera = context.CameraData;
+            passData.Lights = context.LightData;
+            passData.Globals = context.FrameData.Get<UniversalGlobalShaderData>();
+            passData.ScreenGI = _screenGI;
+            passData.Mode = renderingData.renderingMode;
+            passData.InvertCulling = GL.invertCulling;
             passData.ReflectionViewport = new(0.0f, 0.0f, width, height);
             passData.CameraViewport = new(0.0f, 0.0f, cameraDescriptor.width, cameraDescriptor.height);
             passData.TexelSize = new(1.0f / width, 1.0f / height, width, height);
 
-            passData.CameraPosition = cameraPosition;
             passData.ReflectionView = reflectionView;
             passData.SkyboxProjection = skyboxProjection;
             passData.ReflectionProjection = reflectionProjection;
@@ -223,22 +272,27 @@ namespace Tsukuyomi.Rendering
             passData.RendererList = rendererList;
             passData.SkyboxRendererList = skyboxRendererList;
 
+            _recorded = true;
             context.SetRenderFunc(passData, static (state, graphContext) =>
             {
-                graphContext.cmd.SetViewport(state.ReflectionViewport);
-                graphContext.cmd.ClearRenderTarget(true, true, Color.clear);
-                graphContext.cmd.SetViewProjectionMatrices(state.ReflectionView, state.SkyboxProjection);
-                graphContext.cmd.SetGlobalVector(WorldSpaceCameraPosId, state.ReflectedCameraPosition);
-                graphContext.cmd.SetInvertCulling(true);
-                graphContext.cmd.DrawRendererList(state.SkyboxRendererList);
-                graphContext.cmd.SetViewProjectionMatrices(state.ReflectionView, state.ReflectionProjection);
-                graphContext.cmd.DrawRendererList(state.RendererList);
-                graphContext.cmd.SetInvertCulling(false);
-                graphContext.cmd.SetGlobalVector(WorldSpaceCameraPosId, state.CameraPosition);
-                graphContext.cmd.SetViewProjectionMatrices(state.CameraView, state.CameraProjection);
-                graphContext.cmd.SetViewport(state.CameraViewport);
-
-                graphContext.cmd.SetGlobalVector(TexelSizeId, state.TexelSize);
+                var cmd = graphContext.cmd;
+                bool flipped = TsukuyomiCameraBridge.TargetFlipped(graphContext, state.Target);
+                cmd.DisableScissorRect();
+                cmd.SetGlobalInt(EnabledId, 0);
+                cmd.SetKeyword(state.ScreenGI, false);
+                cmd.SetViewport(state.ReflectionViewport);
+                cmd.ClearRenderTarget(true, true, Color.clear);
+                TsukuyomiCameraBridge.BeginMirror(cmd, state.Globals, state.Camera, state.ReflectedCameraPosition, state.TexelSize, flipped);
+                TsukuyomiCameraBridge.SetMirrorLighting(cmd, state.Camera, state.Lights, state.Mode, true);
+                TsukuyomiCameraBridge.SetMirrorMatrices(cmd, state.ReflectionView, state.SkyboxProjection, flipped);
+                cmd.SetInvertCulling(!state.InvertCulling);
+                cmd.DrawRendererList(state.SkyboxRendererList);
+                TsukuyomiCameraBridge.SetMirrorMatrices(cmd, state.ReflectionView, state.ReflectionProjection, flipped);
+                cmd.DrawRendererList(state.RendererList);
+                cmd.SetInvertCulling(state.InvertCulling);
+                TsukuyomiCameraBridge.SetMirrorLighting(cmd, state.Camera, state.Lights, state.Mode, false);
+                cmd.SetViewport(state.CameraViewport);
+                cmd.SetGlobalVector(TexelSizeId, state.TexelSize);
                 graphContext.cmd.SetGlobalInt(EnabledId, 1);
             });
         }
@@ -345,14 +399,17 @@ namespace Tsukuyomi.Rendering
             return new Vector4(cameraNormal.x, cameraNormal.y, cameraNormal.z, -Vector3.Dot(cameraPosition, cameraNormal));
         }
 
-        private static Matrix4x4 CalculateObliqueMatrix(Matrix4x4 projection, Vector4 plane)
+        private static bool TryObliqueMatrix(Matrix4x4 projection, Vector4 plane, out Matrix4x4 oblique)
         {
             Vector4 clipCorner = new(Mathf.Sign(plane.x), Mathf.Sign(plane.y), 1.0f, 1.0f);
             Vector4 viewCorner = projection.inverse * clipCorner;
-            Vector4 scaledPlane = plane * (2.0f / Vector4.Dot(plane, viewCorner));
-            Matrix4x4 oblique = projection;
-            oblique.SetRow(2, scaledPlane - projection.GetRow(3));
-            return oblique;
+            float denominator = Vector4.Dot(plane, viewCorner);
+            oblique = projection;
+            if (!float.IsFinite(denominator) || Mathf.Abs(denominator) < 1e-6f)
+                return false;
+            oblique.SetRow(2, plane * (2f / denominator) - projection.GetRow(3));
+            float determinant = oblique.determinant;
+            return float.IsFinite(determinant) && Mathf.Abs(determinant) > 1e-10f;
         }
 
     }

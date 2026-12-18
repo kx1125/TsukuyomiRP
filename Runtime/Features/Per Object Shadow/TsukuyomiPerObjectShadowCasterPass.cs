@@ -49,8 +49,11 @@ namespace Tsukuyomi.Rendering
         private int _tileResolution;
         private int _shadowMapSizeInTile;
 
-        public TsukuyomiPerObjectShadowCasterPass()
+        private readonly Action<Camera> _cancel;
+
+        public TsukuyomiPerObjectShadowCasterPass(Action<Camera> cancel)
         {
+            _cancel = cancel;
             renderPassEvent = RenderPassEvent.AfterRenderingPrePasses + 2;
             profilingSampler = new ProfilingSampler("Tsukuyomi Per Object Shadow");
         }
@@ -105,7 +108,12 @@ namespace Tsukuyomi.Rendering
 
             var slices = frameData.GetOrCreate<SliceData>();
             if (!_hasShadowMapDescriptor || slices._casterManager.VisibleCount == 0 ||
-                !HasShadowLight(lightData, shadowData)) return;
+                !HasShadowLight(lightData, shadowData) || !resourceData.cameraDepthTexture.IsValid())
+            {
+                // Before URP submits the renderer lists we can still cancel the exclusion.
+                _cancel(cameraData.camera);
+                return;
+            }
 
             TextureHandle shadowTexture;
             using (var builder = renderGraph.AddRasterRenderPass("Tsukuyomi Per Object Shadowmap", out PassData passData, profilingSampler))

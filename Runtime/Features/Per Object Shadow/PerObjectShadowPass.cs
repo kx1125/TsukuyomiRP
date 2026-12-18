@@ -28,7 +28,7 @@ namespace Tsukuyomi.Rendering
         [field: NonSerialized] public bool Active { get; private set; }
         public override void Build(PassPlanBuilder plan)
         {
-            _pass = new TsukuyomiPerObjectShadowCasterPass();
+            _pass = new TsukuyomiPerObjectShadowCasterPass(Deactivate);
             ShadowDependencies.RequireComposition(plan);
             plan.PrepareAfter<IContactShadowProvider>();
             plan.PrepareAfter<IPcssShadowSettingsProvider>();
@@ -42,7 +42,7 @@ namespace Tsukuyomi.Rendering
         {
             Deactivate(context.Camera);
             var frame = context.Frame;
-            if (frame.CameraData.isPreviewCamera ||
+            if (!ShadowDependencies.CanRender(context) ||
                 !TsukuyomiPerObjectShadowCasterPass.HasShadowLight(frame.LightData, frame.URPFrameData.Get<UniversalShadowData>()) ||
                 !_pass.Configure(this, context.Volumes?.GetComponent<TsukuyomiPerObjectShadowVolume>(),
                     context.Find<IPcssShadowSettingsProvider>()?.ShadowSettings ?? default))
@@ -85,8 +85,6 @@ namespace Tsukuyomi.Rendering
             Active = false;
             if (!ReferenceEquals(camera, null) && _pending.Remove(camera, out var originals))
                 Restore(originals);
-            Shader.SetGlobalInt("_PerObjSceneShadowCount", 0);
-            Shader.SetGlobalTexture("_PerObjSceneShadowMap", Texture2D.whiteTexture);
         }
 
         private static void Restore(Dictionary<Renderer, uint> originals)

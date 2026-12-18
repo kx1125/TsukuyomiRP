@@ -11,6 +11,11 @@ namespace UnityEngine.Rendering.Universal
                 camera.imageScalingMode == ImageScalingMode.Upscaling ? camera.resolvedUpscalerHash : 0,
                 camera.IsTemporalAAEnabled(), camera.IsSTPEnabled());
 
+        internal static Matrix4x4 ShadowInvVP(TextureUVOrigin origin, UniversalCameraData camera)
+            => RenderingUtils.ComputeInverseViewProjectionMatrix(origin, camera);
+
+        internal static int InverseVPId => ShaderPropertyId.inverseViewAndProjectionMatrix;
+
         internal static bool HistoryReset(UniversalCameraData data)
             => data.resetHistory || (data.camera.TryGetComponent<UniversalAdditionalCameraData>(out var extra)
                 && extra.resetHistory);

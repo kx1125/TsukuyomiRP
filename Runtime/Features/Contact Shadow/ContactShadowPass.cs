@@ -73,10 +73,10 @@ namespace Tsukuyomi.Rendering
         }
         public override void PrepareRecording(in PassCameraContext context, ref RenderingData data)
         {
-            Active = context.AllowsPostProcessing
+            Active = context.AllowsPostProcessing && ShadowDependencies.CanRender(context)
                 && Configure(_defaults, context.Volumes?.GetComponent<TsukuyomiContactShadowVolume>());
         }
-        public override void Deactivate(Camera camera) { Active = false; Shader.DisableKeyword("_CONTACT_SHADOWS"); }
+        public override void Deactivate(Camera camera) => Active = false;
 
         private const int TileSize = 8;
         private const string KernelName = "ContactShadowMap";

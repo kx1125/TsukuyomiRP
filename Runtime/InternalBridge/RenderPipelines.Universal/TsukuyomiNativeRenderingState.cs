@@ -1,11 +1,13 @@
 namespace UnityEngine.Rendering.Universal
 {
+    internal enum TsukuyomiNativeShadow { None, Queued, Unconfirmed }
     internal enum TsukuyomiNativeAO { None, SSAO, GTAO, Unconfirmed }
 
     // An enqueue-time decision for one camera invocation. Never retain graph handles here.
     internal readonly struct TsukuyomiNativeRenderingState
     {
         internal readonly TsukuyomiNativeAO AO;
+        internal readonly TsukuyomiNativeShadow ScreenShadow;
         internal readonly RenderPassEvent AOEvent, ReflectionEvent;
         internal readonly bool ReflectionQueued, WritesSmoothness, PostProcessing, Bloom, BloomFromFlare;
         internal readonly bool ExposureEnabled;
@@ -16,8 +18,9 @@ namespace UnityEngine.Rendering.Universal
             && AOEvent < RenderPassEvent.BeforeRenderingOpaques;
         internal TsukuyomiNativeRenderingState(TsukuyomiNativeAO ao, RenderPassEvent aoEvent,
             ScreenSpaceReflectionPass reflection, bool post, ContextContainer frame,
-            float preExposure, float previous)
+            float preExposure, float previous, TsukuyomiNativeShadow screenShadow)
         {
+            ScreenShadow = screenShadow;
             AO = ao;
             AOEvent = aoEvent;
             ReflectionQueued = reflection != null;
@@ -42,6 +45,7 @@ namespace UnityEngine.Rendering.Universal
     {
 #if UNITY_EDITOR
         private ScriptableRendererFeature m_TsukuyomiOrderWarning;
+        private ScriptableRendererFeature m_TsukuyomiShadowWarning;
 #endif
         internal TsukuyomiNativeRenderingState QueryTsukuyomiState(ScriptableRendererFeature owner,
             ContextContainer frame, float exposure, float previous)
@@ -58,11 +62,37 @@ namespace UnityEngine.Rendering.Universal
             }
 
             // A later feature has not run Setup yet. Only its competing producer is uncertain.
+            var screenShadow = TsukuyomiNativeShadow.None;
             bool afterOwner = false;
             foreach (var feature in rendererFeatures)
             {
                 if (!feature || !feature.isActive) continue;
                 if (feature == owner) { afterOwner = true; continue; }
+                if (feature is ScreenSpaceShadows)
+                {
+                    if (afterOwner)
+                        screenShadow = TsukuyomiNativeShadow.Unconfirmed;
+                    else
+                    {
+                        // URP 17.7 keeps the raster and post pass types private to this feature.
+                        foreach (var queued in activeRenderPassQueue)
+                            if (queued?.GetType().DeclaringType == typeof(ScreenSpaceShadows))
+                            {
+                                screenShadow = TsukuyomiNativeShadow.Queued;
+                                break;
+                            }
+                    }
+#if UNITY_EDITOR
+                    if (screenShadow != TsukuyomiNativeShadow.None && !m_TsukuyomiShadowWarning)
+                    {
+                        m_TsukuyomiShadowWarning = feature;
+                        Debug.LogWarning($"Tsukuyomi {GetType().Name} on {frame.Get<UniversalCameraData>().camera.name} " +
+                            $"skips PCSS, Contact and Per Object for native Screen Space Shadows ({screenShadow}, " +
+                            $"{(afterOwner ? "after" : "before")} {owner.name}).", feature);
+                    }
+#endif
+                    continue;
+                }
                 if (!afterOwner || (feature is not ScreenSpaceAmbientOcclusion && feature is not ScreenSpaceReflectionRendererFeature)) continue;
                 if (feature is ScreenSpaceAmbientOcclusion && ao == TsukuyomiNativeAO.None)
                     ao = TsukuyomiNativeAO.Unconfirmed;
@@ -77,7 +107,7 @@ namespace UnityEngine.Rendering.Universal
             }
             bool post = this is UniversalRenderer { postProcessEnabled: true }
                 && frame.Get<UniversalCameraData>().postProcessEnabled;
-            return new TsukuyomiNativeRenderingState(ao, aoEvent, reflection, post, frame, exposure, previous);
+            return new TsukuyomiNativeRenderingState(ao, aoEvent, reflection, post, frame, exposure, previous, screenShadow);
         }
     }
 }

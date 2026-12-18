@@ -55,7 +55,8 @@ namespace Tsukuyomi.Rendering
         [field: NonSerialized] public TsukuyomiPcssResolvedSettings ShadowSettings { get; private set; }
         public override void Build(PassPlanBuilder plan) => ShadowDependencies.RequireComposition(plan);
         public override void PrepareRecording(in PassCameraContext context, ref RenderingData data)
-            => ShadowSettings = TsukuyomiPcssResolvedSettings.From(this, context.Volumes?.GetComponent<TsukuyomiPcssVolume>());
+            => ShadowSettings = ShadowDependencies.CanRender(context) && context.Frame.URPFrameData.Get<UniversalShadowData>().supportsMainLightShadows
+                ? TsukuyomiPcssResolvedSettings.From(this, context.Volumes?.GetComponent<TsukuyomiPcssVolume>()) : default;
         public override void Deactivate(Camera camera) => ShadowSettings = default;
     }
 
@@ -63,7 +64,7 @@ namespace Tsukuyomi.Rendering
     internal sealed class TsukuyomiPcssScreenSpaceShadowPass : UnsafePass, IRenderPassService
     {
         internal const string Key = "tsukuyomi.shadow-composition";
-        private readonly MainLightShadowKeywordsRestorePass _restore = new();
+        private readonly MainLightShadowKeywordsRestorePass _restore = new() { Composition = true };
         private bool _active;
         public override void Build(PassPlanBuilder plan)
         {
@@ -82,7 +83,7 @@ namespace Tsukuyomi.Rendering
             var contact = context.Find<IContactShadowProvider>();
             var perObject = context.Find<IPerObjectShadowProvider>();
             var settings = context.Find<IPcssShadowSettingsProvider>()?.ShadowSettings ?? default;
-            _active = !context.Frame.CameraData.isPreviewCamera
+            _active = ShadowDependencies.CanRender(context)
                 && Configure(settings, contact?.Active == true, contact?.DenoiseActive == true, perObject?.Active == true);
             if (!_active)
             {
@@ -92,18 +93,7 @@ namespace Tsukuyomi.Rendering
         }
         public override void Deactivate(Camera camera)
         {
-            _active = false; Shader.DisableKeyword("_MAIN_LIGHT_SHADOWS_SCREEN"); Shader.DisableKeyword("_CONTACT_SHADOWS");
-            Shader.SetGlobalTexture("_ScreenSpaceShadowmapTexture", Texture2D.whiteTexture);
-            Shader.SetGlobalTexture("_ContactShadowMap", Texture2D.whiteTexture);
-            Shader.SetGlobalTexture("_TsukuyomiBaseScreenSpaceShadowmapTexture", Texture2D.whiteTexture);
-            Shader.SetGlobalTexture(PenumbraMaskTexId, Texture2D.blackTexture);
-            Shader.SetGlobalVector(PenumbraMaskTexelSizeId, Vector4.zero);
-            Shader.SetGlobalFloat(EnablePcssId, 0f);
-            Shader.SetGlobalVector(PenumbraTintId, Vector4.zero);
-            Shader.SetGlobalFloat(ShadowRampIntensityId, 0f);
-            Shader.SetGlobalTexture(ShadowRampId, Texture2D.whiteTexture);
-            Shader.SetGlobalFloat(EnableMainLightShadowId, 0f);
-            Shader.SetGlobalFloat("_TsukuyomiEnablePerObjectShadow", 0f);
+            _active = false;
         }
 
         private const int PenumbraMaskPass = 0;
@@ -273,7 +263,7 @@ namespace Tsukuyomi.Rendering
             public TextureHandle PenumbraBlurTemp;
             public TextureHandle ScreenShadow;
             public TextureHandle BaseScreenShadow;
-            public TextureHandle CameraDepthTexture;
+            public TextureHandle CameraDepthTexture, ActiveTarget;
             public TextureHandle ContactShadowMap;
             public Material Material;
             public Material ScreenSpaceShadowsMaterial;
@@ -299,61 +289,60 @@ namespace Tsukuyomi.Rendering
             if (context.CameraData.isPreviewCamera || context.LightData.mainLightIndex < 0)
                 return;
 
-            bool useMainLightShadow = shadowData.supportsMainLightShadows && resourceData.mainShadowsTexture.IsValid();
-            if (_settings.Enabled && !useMainLightShadow)
-                return;
-
-            if (!resourceData.cameraDepthTexture.IsValid())
-                return;
-
-            TsukuyomiPcssSettings settings = TsukuyomiPcssSettings.FromResolved(_settings).WithCameraDescriptor(context.CameraData.cameraTargetDescriptor);
-            RenderTextureDescriptor screenDesc = CreateScreenShadowDescriptor(context.CameraData.cameraTargetDescriptor);
-            RenderTextureDescriptor penumbraDesc = CreatePenumbraDescriptor(context.CameraData.cameraTargetDescriptor, settings.PenumbraMaskScale);
-
-            TextureHandle penumbraMask = UniversalRenderer.CreateRenderGraphTexture(context.RenderGraph, penumbraDesc, "_TsukuyomiPenumbraMaskTex", false, FilterMode.Bilinear);
-            TextureHandle penumbraBlurTemp = UniversalRenderer.CreateRenderGraphTexture(context.RenderGraph, penumbraDesc, "_TsukuyomiPenumbraMaskBlurTempTex", false, FilterMode.Bilinear);
-            TextureHandle screenShadow = UniversalRenderer.CreateRenderGraphTexture(context.RenderGraph, screenDesc, "_ScreenSpaceShadowmapTexture", false);
-            TextureHandle baseScreenShadow = !_settings.Enabled
-                ? UniversalRenderer.CreateRenderGraphTexture(context.RenderGraph, screenDesc, "_TsukuyomiBaseScreenSpaceShadowmapTexture", false)
-                : TextureHandle.nullHandle;
             TextureHandle cameraDepthTexture = resourceData.cameraDepthTexture;
+            if (!cameraDepthTexture.IsValid()) return;
+
+            var resources = context.FrameData.GetOrCreate<TsukuyomiPerObjectShadowResources>();
             TextureHandle mainShadowsTexture = resourceData.mainShadowsTexture;
-            TextureHandle activeColorTexture = resourceData.activeColorTexture;
+            bool useMainLightShadow = shadowData.supportsMainLightShadows && mainShadowsTexture.IsValid();
+            bool enablePcss = _settings.Enabled && useMainLightShadow;
+            TextureHandle perObjectShadowMap = resources.Shadowmap;
+            bool enablePerObjectShadows = _perObjectShadowsEnabled && perObjectShadowMap.IsValid();
             TextureHandle contactShadowMap = TextureHandle.nullHandle;
             if (_contactShadowsEnabled)
             {
-                TextureDesc contactDesc = _contactShadowDenoiseEnabled
-                    ? TsukuyomiContactShadowDenoisePass.CreateDenoiseDesc(context.CameraData.cameraTargetDescriptor)
-                    : TsukuyomiContactShadowPass.CreateContactShadowDesc(context.CameraData.cameraTargetDescriptor);
-                TextureSlot contactSlot = TextureSlot.Read(
-                    _contactShadowDenoiseEnabled ? TsukuyomiContactShadowResources.ContactShadowDenoisedMap : TsukuyomiContactShadowResources.ContactShadowMap,
-                    contactDesc);
-                contactShadowMap = context.GetTexture(contactSlot);
+                if (_contactShadowDenoiseEnabled)
+                    contactShadowMap = context.Resources.GetTexture(TsukuyomiContactShadowResources.ContactShadowDenoisedMap);
+                if (!contactShadowMap.IsValid())
+                    contactShadowMap = context.Resources.GetTexture(TsukuyomiContactShadowResources.ContactShadowMap);
             }
+            if (!enablePcss && !enablePerObjectShadows && !contactShadowMap.IsValid()) return;
+
+            var descriptor = context.CameraData.cameraTargetDescriptor;
+            var settings = TsukuyomiPcssSettings.FromResolved(_settings).WithCameraDescriptor(descriptor);
+            var screenDesc = CreateScreenShadowDescriptor(descriptor);
+            TextureHandle penumbraMask = TextureHandle.nullHandle, penumbraBlurTemp = TextureHandle.nullHandle;
+            if (enablePcss)
+            {
+                var penumbraDesc = CreatePenumbraDescriptor(descriptor, settings.PenumbraMaskScale);
+                penumbraMask = UniversalRenderer.CreateRenderGraphTexture(context.RenderGraph, penumbraDesc, "_TsukuyomiPenumbraMaskTex", false, FilterMode.Bilinear);
+                penumbraBlurTemp = UniversalRenderer.CreateRenderGraphTexture(context.RenderGraph, penumbraDesc, "_TsukuyomiPenumbraMaskBlurTempTex", false, FilterMode.Bilinear);
+                context.Builder.UseTexture(penumbraMask, AccessFlags.ReadWrite);
+                context.Builder.UseTexture(penumbraBlurTemp, AccessFlags.ReadWrite);
+            }
+            var screenShadow = UniversalRenderer.CreateRenderGraphTexture(context.RenderGraph, screenDesc, "_ScreenSpaceShadowmapTexture", false);
+            var screenSpaceShadowsMaterial = _screenSpaceShadowsMaterial;
+            TextureHandle baseScreenShadow = !enablePcss && useMainLightShadow && screenSpaceShadowsMaterial != null
+                ? UniversalRenderer.CreateRenderGraphTexture(context.RenderGraph, screenDesc, "_TsukuyomiBaseScreenSpaceShadowmapTexture", false)
+                : TextureHandle.nullHandle;
             passData.Material = _material;
-            Material screenSpaceShadowsMaterial = _screenSpaceShadowsMaterial;
             passData.CameraData = context.CameraData;
-            bool enablePcss = _settings.Enabled;
-            passData.UseOfficialScreenSpaceShadows = !enablePcss && useMainLightShadow && screenSpaceShadowsMaterial != null && baseScreenShadow.IsValid();
-            passData.EnableContactShadows = _contactShadowsEnabled && contactShadowMap.IsValid();
-            TextureHandle perObjectShadowMap = context.FrameData.GetOrCreate<TsukuyomiPerObjectShadowResources>().Shadowmap;
-            bool enablePerObjectShadows = _perObjectShadowsEnabled && perObjectShadowMap.IsValid();
+            passData.ActiveTarget = resourceData.activeColorTexture.IsValid() ? resourceData.activeColorTexture : resourceData.activeDepthTexture;
+            passData.UseOfficialScreenSpaceShadows = baseScreenShadow.IsValid();
+            passData.EnableContactShadows = contactShadowMap.IsValid();
 
             context.Builder.UseTexture(screenShadow, AccessFlags.WriteAll);
             if (baseScreenShadow.IsValid())
                 context.Builder.UseTexture(baseScreenShadow, AccessFlags.ReadWrite);
-            context.Builder.UseTexture(penumbraMask, AccessFlags.ReadWrite);
-            context.Builder.UseTexture(penumbraBlurTemp, AccessFlags.ReadWrite);
             context.Builder.UseTexture(cameraDepthTexture, AccessFlags.Read);
             if (useMainLightShadow)
                 context.Builder.UseTexture(mainShadowsTexture, AccessFlags.Read);
-            context.Builder.UseTexture(activeColorTexture, AccessFlags.Read);
             if (contactShadowMap.IsValid())
                 context.Builder.UseTexture(contactShadowMap, AccessFlags.Read);
             if (enablePerObjectShadows)
                 context.Builder.UseTexture(perObjectShadowMap, AccessFlags.Read);
             context.Builder.AllowGlobalStateModification(true);
-            context.Builder.SetGlobalTextureAfterPass(penumbraMask, PenumbraMaskTexId);
+            resources.Published = true;
             context.Builder.SetGlobalTextureAfterPass(screenShadow, ScreenSpaceShadowmapTextureId);
 
             passData.UseMainLightShadow = useMainLightShadow;
@@ -373,6 +362,12 @@ namespace Tsukuyomi.Rendering
 
             context.SetRenderFunc(passData, static (state, graphContext) =>
             {
+                // Orientation only. Never sample the active target, which can be the backbuffer.
+                var depthOrigin = graphContext.GetTextureUVOrigin(state.CameraDepthTexture);
+                graphContext.cmd.SetGlobalMatrix(TsukuyomiCameraBridge.InverseVPId,
+                    TsukuyomiCameraBridge.ShadowInvVP(depthOrigin, state.CameraData));
+                var cmd = CommandBufferHelpers.GetNativeCommandBuffer(graphContext.cmd);
+                graphContext.cmd.SetGlobalFloat("_TsukuyomiEnablePerObjectShadow", state.EnablePerObjectShadows ? 1f : 0f);
                 graphContext.cmd.SetGlobalVector(PenumbraTintId, state.PenumbraTint);
                 graphContext.cmd.SetGlobalFloat(ShadowRampIntensityId, state.ShadowRampIntensity);
                 if (state.ShadowRampIntensity > 0f)
@@ -386,7 +381,7 @@ namespace Tsukuyomi.Rendering
 
                         graphContext.cmd.SetRenderTarget(state.PenumbraMask, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
                         graphContext.cmd.SetViewport(state.Settings.PenumbraMaskViewport);
-                        Blitter.BlitTexture(graphContext.cmd, state.PenumbraMask, Vector2.one, state.Material, PenumbraMaskPass);
+                        Blitter.BlitTexture(cmd, Vector2.one, state.Material, PenumbraMaskPass);
 
                         graphContext.cmd.SetGlobalTexture(PenumbraMaskTexId, state.PenumbraMask);
                         graphContext.cmd.SetGlobalVector(PenumbraMaskTexelSizeId, state.Settings.PenumbraMaskTexelSize);
@@ -409,7 +404,6 @@ namespace Tsukuyomi.Rendering
                     SetCommonGlobals(graphContext, state.Settings, state.CameraDepthTexture, state.CameraData);
                     graphContext.cmd.SetKeyword(ContactShadowsKeyword, state.EnableContactShadows);
                     graphContext.cmd.SetGlobalFloat(EnableMainLightShadowId, state.UseMainLightShadow ? 1.0f : 0.0f);
-                    graphContext.cmd.SetGlobalFloat("_TsukuyomiEnablePerObjectShadow", state.EnablePerObjectShadows ? 1.0f : 0.0f);
 
                     if (state.EnablePcss)
                     {
@@ -419,7 +413,7 @@ namespace Tsukuyomi.Rendering
 
                         graphContext.cmd.SetRenderTarget(state.ScreenShadow, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
                         graphContext.cmd.SetViewport(state.Settings.ColorAttachmentViewport);
-                        Blitter.BlitTexture(graphContext.cmd, state.ScreenShadow, Vector2.one, state.Material, ScreenSpaceShadowPass);
+                        Blitter.BlitTexture(cmd, Vector2.one, state.Material, ScreenSpaceShadowPass);
                     }
                     else
                     {
@@ -427,7 +421,7 @@ namespace Tsukuyomi.Rendering
                         {
                             graphContext.cmd.SetRenderTarget(state.BaseScreenShadow, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
                             graphContext.cmd.SetViewport(state.Settings.ColorAttachmentViewport);
-                            Blitter.BlitTexture(graphContext.cmd, state.BaseScreenShadow, Vector2.one, state.ScreenSpaceShadowsMaterial, 0);
+                            Blitter.BlitTexture(cmd, Vector2.one, state.ScreenSpaceShadowsMaterial, 0);
                             graphContext.cmd.SetGlobalTexture(BaseScreenSpaceShadowmapTextureId, state.BaseScreenShadow);
                         }
 
@@ -436,13 +430,16 @@ namespace Tsukuyomi.Rendering
 
                         graphContext.cmd.SetRenderTarget(state.ScreenShadow, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
                         graphContext.cmd.SetViewport(state.Settings.ColorAttachmentViewport);
-                        Blitter.BlitTexture(graphContext.cmd, state.ScreenShadow, Vector2.one, state.Material, ContactShadowCompositePass);
+                        Blitter.BlitTexture(cmd, Vector2.one, state.Material, ContactShadowCompositePass);
                     }
 
                     graphContext.cmd.SetKeyword(ContactShadowsKeyword, false);
                     graphContext.cmd.SetKeyword(MainLightShadowsKeyword, false);
                     graphContext.cmd.SetKeyword(MainLightShadowCascadesKeyword, false);
                     graphContext.cmd.SetKeyword(MainLightShadowScreenKeyword, true);
+                    var origin = state.ActiveTarget.IsValid() ? graphContext.GetTextureUVOrigin(state.ActiveTarget) : depthOrigin;
+                    graphContext.cmd.SetGlobalMatrix(TsukuyomiCameraBridge.InverseVPId,
+                        TsukuyomiCameraBridge.ShadowInvVP(origin, state.CameraData));
                 }
             });
         }

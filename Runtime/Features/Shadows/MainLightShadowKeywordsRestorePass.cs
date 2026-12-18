@@ -14,13 +14,7 @@ namespace Tsukuyomi.Rendering
         private static GlobalKeyword ContactShadowsKeyword;
         private static bool s_KeywordsInitialized;
 
-        [Write(BuiltinTexture.ActiveColor)]
-        public TextureSlot activeColor = TextureSlot.Write("ActiveColor", BuiltinTexture.ActiveColor);
-
-        public override void CollectTextureSlots(System.Collections.Generic.List<TextureSlot> slots)
-        {
-            slots.Add(activeColor);
-        }
+        internal bool Composition;
 
         public override string Name => "Tsukuyomi Restore Main Light Shadow Keywords";
 
@@ -39,6 +33,7 @@ namespace Tsukuyomi.Rendering
         private sealed class RenderData
         {
             public UniversalShadowData ShadowData;
+            public bool Composition;
         }
 
         public override void Record(in RasterPassContext context)
@@ -47,14 +42,24 @@ namespace Tsukuyomi.Rendering
             if (!s_KeywordsInitialized)
                 return;
 
-            TextureHandle activeColorTexture = context.Resources.ActiveColor;
-            if (!activeColorTexture.IsValid())
+            if (Composition && !context.FrameData.GetOrCreate<TsukuyomiPerObjectShadowResources>().Published)
                 return;
 
             passData.ShadowData = context.FrameData.Get<UniversalShadowData>();
-
-            context.Builder.SetRenderAttachment(activeColorTexture, 0, AccessFlags.ReadWrite);
+            passData.Composition = Composition;
+            context.Builder.AllowPassCulling(false);
             context.Builder.AllowGlobalStateModification(true);
+            if (Composition)
+            {
+                var white = context.RenderGraph.defaultResources.whiteTexture;
+                var black = context.RenderGraph.defaultResources.blackTexture;
+                context.Builder.SetGlobalTextureAfterPass(white, Shader.PropertyToID("_ScreenSpaceShadowmapTexture"));
+                context.Builder.SetGlobalTextureAfterPass(white, Shader.PropertyToID("_TsukuyomiBaseScreenSpaceShadowmapTexture"));
+                context.Builder.SetGlobalTextureAfterPass(white, Shader.PropertyToID("_TsukuyomiPcssShadowRamp"));
+                context.Builder.SetGlobalTextureAfterPass(white, Shader.PropertyToID("_PerObjSceneShadowMap"));
+                context.Builder.SetGlobalTextureAfterPass(black, Shader.PropertyToID("_ContactShadowMap"));
+                context.Builder.SetGlobalTextureAfterPass(black, Shader.PropertyToID("_TsukuyomiPenumbraMaskTex"));
+            }
 
             context.SetRenderFunc(passData, static (state, graphContext) =>
             {
@@ -64,9 +69,17 @@ namespace Tsukuyomi.Rendering
                 bool receiveShadowsCascades = mainLightShadows && cascadesCount > 1;
 
                 graphContext.cmd.SetKeyword(MainLightShadowScreenKeyword, false);
-                graphContext.cmd.SetGlobalVector(TsukuyomiPcssScreenSpaceShadowPass.PenumbraTintId, Vector4.zero);
-                graphContext.cmd.SetGlobalFloat(TsukuyomiPcssScreenSpaceShadowPass.ShadowRampIntensityId, 0f);
-                graphContext.cmd.SetKeyword(ContactShadowsKeyword, false);
+                if (state.Composition)
+                {
+                    graphContext.cmd.SetKeyword(ContactShadowsKeyword, false);
+                    graphContext.cmd.SetGlobalVector(TsukuyomiPcssScreenSpaceShadowPass.PenumbraTintId, Vector4.zero);
+                    graphContext.cmd.SetGlobalFloat(TsukuyomiPcssScreenSpaceShadowPass.ShadowRampIntensityId, 0f);
+                    graphContext.cmd.SetGlobalInt("_PerObjSceneShadowCount", 0);
+                    graphContext.cmd.SetGlobalFloat("_TsukuyomiEnablePCSS", 0f);
+                    graphContext.cmd.SetGlobalFloat("_TsukuyomiEnablePerObjectShadow", 0f);
+                    graphContext.cmd.SetGlobalFloat("_TsukuyomiEnableMainLightShadow", 0f);
+                    graphContext.cmd.SetGlobalVector("_TsukuyomiPenumbraMaskTex_TexelSize", Vector4.zero);
+                }
                 graphContext.cmd.SetKeyword(MainLightShadowsKeyword, receiveShadowsNoCascade);
                 graphContext.cmd.SetKeyword(MainLightShadowCascadesKeyword, receiveShadowsCascades);
             });

@@ -62,6 +62,7 @@ namespace Tsukuyomi.Rendering
     }
 
     [System.Serializable]
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     internal sealed class TsukuyomiSssSkinPass : UnsafePass
     {
         private readonly SssSkinPass _defaults;
@@ -120,7 +121,10 @@ namespace Tsukuyomi.Rendering
         private Material _blurMaterial;
         private Texture2D _defaultNoiseTexture;
         private bool _useSharedDepthNormals;
-        private bool _ownsBlurMaterial;
+        private Material _sourceMaterial;
+        private Shader _sourceShader;
+        private bool _warnedMissingBlur;
+        private static readonly int LightingDepthId = Shader.PropertyToID("_TsukuyomiSpecularPBRSSSLightingDepth");
         private bool _warnedMissingLayer;
 
         [Read(BuiltinTexture.CameraDepthTexture)]
@@ -166,15 +170,19 @@ namespace Tsukuyomi.Rendering
                 return false;
             }
 
+            _warnedMissingLayer = false;
             _filteringSettings = new FilteringSettings(RenderQueueRange.opaque, skinLayerMask);
             _useSharedDepthNormals = useSharedDepthNormals;
 
             EnsureShaderTags();
 
-            if (_defaultNoiseTexture == null)
+            if (!ResolveResources())
+                return false;
+            if (_settings.RandomizedRotation && _settings.DitherIntensity > 0 && _settings.ScatteringIterations > 0
+                && _settings.ScatteringRadius > 0 && _settings.NoiseTexture == null && _defaultNoiseTexture == null)
                 _defaultNoiseTexture = CreateDefaultNoiseTexture();
 
-            return ResolveResources();
+            return true;
         }
 
         public override bool IsActive(in FrameContext frame)
@@ -184,13 +192,13 @@ namespace Tsukuyomi.Rendering
 
         public override void Dispose()
         {
-            if (_ownsBlurMaterial)
-                CoreUtils.Destroy(_blurMaterial);
+            CoreUtils.Destroy(_blurMaterial);
 
             CoreUtils.Destroy(_defaultNoiseTexture);
             _blurMaterial = null;
             _defaultNoiseTexture = null;
-            _ownsBlurMaterial = false;
+            _sourceMaterial = null;
+            _sourceShader = null;
         }
 
         private sealed class RenderData
@@ -246,7 +254,7 @@ namespace Tsukuyomi.Rendering
             TextureHandle skinLighting = context.GetTexture(skinLightingSlot);
             TextureHandle skinLightingBlurred = executeBlur ? context.GetTexture(skinLightingBlurredSlot) : TextureHandle.nullHandle;
             TextureHandle blurPing = executeBlur ? context.GetTexture(blurPingSlot) : TextureHandle.nullHandle;
-            TextureHandle blurPong = executeBlur ? context.GetTexture(blurPongSlot) : TextureHandle.nullHandle;
+            TextureHandle blurPong = executeBlur && passSettings.Iterations > 1 ? context.GetTexture(blurPongSlot) : TextureHandle.nullHandle;
 
             bool useSharedDepthNormals = _useSharedDepthNormals
                 && resourceData.cameraDepthTexture.IsValid()
@@ -301,7 +309,8 @@ namespace Tsukuyomi.Rendering
             {
                 context.Builder.UseTexture(skinLightingBlurred, AccessFlags.Write);
                 context.Builder.UseTexture(blurPing, AccessFlags.ReadWrite);
-                context.Builder.UseTexture(blurPong, AccessFlags.ReadWrite);
+                if (blurPong.IsValid())
+                    context.Builder.UseTexture(blurPong, AccessFlags.ReadWrite);
             }
 
             if (useSharedDepthNormals)
@@ -344,6 +353,9 @@ namespace Tsukuyomi.Rendering
             context.Builder.AllowGlobalStateModification(true);
             context.Builder.SetGlobalTextureAfterPass(skinMask, SkinMaskTextureId);
             context.Builder.SetGlobalTextureAfterPass(depthTexture, TsukuyomiSpecularPBRSSSState.DepthId);
+            // Bind a valid depth in all quality modes. The full-resolution
+            // branch of the consumer never needs a low-resolution gather.
+            context.Builder.SetGlobalTextureAfterPass(lightingUsesSeparateDepth ? lightingDepthAttachment : depthTexture, LightingDepthId);
             context.Builder.SetGlobalTextureAfterPass(skinLighting, SkinLightingTextureId);
             context.Builder.SetGlobalTextureAfterPass(executeBlur ? skinLightingBlurred : skinLighting, SkinLightingBlurredTextureId);
             context.Builder.SetGlobalTextureAfterPass(executeBlur ? skinLightingBlurred : skinLighting, LightingTexBlurredId);
@@ -399,6 +411,11 @@ namespace Tsukuyomi.Rendering
                     graphContext.cmd.DrawRendererList(state.MaskRendererList);
                 }
 
+                // The depth-only mask also uses LOD crossfade in camera pixels.
+                command.SetGlobalVector(TsukuyomiSpecularPBRSSSState.LightingScaleId,
+                    new Vector4((float)state.BaseDescriptor.width / state.LightingDescriptor.width,
+                        (float)state.BaseDescriptor.height / state.LightingDescriptor.height,
+                        state.LightingDescriptor.width, state.LightingDescriptor.height));
                 if (state.LightingUsesSeparateDepth)
                 {
                     using (new ProfilingScope(graphContext.cmd, _lightingDepthSampler))
@@ -414,25 +431,17 @@ namespace Tsukuyomi.Rendering
                 {
                     graphContext.cmd.SetRenderTarget(state.SkinLighting, state.LightingDepthAttachment);
                     command.SetViewport(state.LightingViewport);
-                    command.SetGlobalVector(TsukuyomiSpecularPBRSSSState.LightingScaleId,
-                        new Vector4((float)state.BaseDescriptor.width / state.LightingDescriptor.width,
-                            (float)state.BaseDescriptor.height / state.LightingDescriptor.height, 0, 0));
                     graphContext.cmd.ClearRenderTarget(false, true, Color.clear);
                     graphContext.cmd.DrawRendererList(state.LightingRendererList);
                     graphContext.cmd.SetGlobalTexture(SkinLightingTextureId, state.SkinLighting);
                 }
 
-                // Only the new material consumes this flag; legacy SSS behavior is unchanged.
-                graphContext.cmd.SetGlobalFloat(TsukuyomiSpecularPBRSSSState.ReadyId, 1.0f);
-
                 if (state.PassSettings.Iterations <= 0 || state.PassSettings.Radius <= 0.0f)
                 {
                     graphContext.cmd.SetGlobalTexture(SkinLightingBlurredTextureId, state.SkinLighting);
                     graphContext.cmd.SetGlobalTexture(LightingTexBlurredId, state.SkinLighting);
-                    return;
                 }
-
-                using (new ProfilingScope(graphContext.cmd, _blurSampler))
+                else using (new ProfilingScope(graphContext.cmd, _blurSampler))
                 {
                     ExecuteBlur(
                         graphContext,
@@ -448,6 +457,9 @@ namespace Tsukuyomi.Rendering
                         state.BlurPong,
                         state.UseSharedDepthNormals);
                 }
+
+                command.SetViewport(new Rect(0, 0, state.BaseDescriptor.width, state.BaseDescriptor.height));
+                graphContext.cmd.SetGlobalFloat(TsukuyomiSpecularPBRSSSState.ReadyId, 1.0f);
             });
         }
 
@@ -463,27 +475,28 @@ namespace Tsukuyomi.Rendering
 
         private bool ResolveResources()
         {
-            if (_blurMaterial != null)
-                return true;
-
-            if (!TsukuyomiRenderPipelineResourcesProvider.TryGet(out TsukuyomiRenderPipelineResources resources))
+            if (!TsukuyomiRenderPipelineResourcesProvider.TryGet(out var resources))
                 return false;
 
-            if (resources.SssSkinBlurMaterial != null)
+            Material source = resources.SssSkinBlurMaterial;
+            Shader shader = source ? source.shader : resources.SssSkinBlurShader;
+            if (!shader || !shader.isSupported)
             {
-                _blurMaterial = new Material(resources.SssSkinBlurMaterial) { hideFlags = HideFlags.HideAndDontSave };
-                _ownsBlurMaterial = true;
-                return true;
-            }
-
-            if (resources.SssSkinBlurShader == null)
-            {
-                Debug.LogError("Tsukuyomi SSS Skin requires a SSS Skin blur shader or material in TsukuyomiRenderPipelineResources.");
+                if (!_warnedMissingBlur)
+                    Debug.LogWarning("Tsukuyomi SSS Skin skipped: no supported blur material or shader in TsukuyomiRenderPipelineResources.");
+                _warnedMissingBlur = true;
                 return false;
             }
 
-            _blurMaterial = CoreUtils.CreateEngineMaterial(resources.SssSkinBlurShader);
-            _ownsBlurMaterial = true;
+            _warnedMissingBlur = false;
+            if (_blurMaterial && ReferenceEquals(source, _sourceMaterial) && _sourceShader == shader)
+                return true;
+
+            CoreUtils.Destroy(_blurMaterial);
+            _sourceShader = shader;
+            _sourceMaterial = source;
+            _blurMaterial = source ? new Material(source) { hideFlags = HideFlags.HideAndDontSave }
+                : CoreUtils.CreateEngineMaterial(shader);
             return _blurMaterial != null;
         }
 
@@ -491,9 +504,13 @@ namespace Tsukuyomi.Rendering
         {
             int iterations = Mathf.Clamp(_settings.ScatteringIterations, 0, 10);
             float radius = Mathf.Max(0.0f, _settings.ScatteringRadius);
-            float fovCompensation = camera != null && !camera.orthographic
-                ? 60f / Mathf.Max(1.0f, camera.fieldOfView)
-                : 1.0f;
+            // Match the old vertical footprint at 60 degrees. Use the actual
+            // projection, including orthographic, physical and off-axis cameras.
+            Matrix4x4 projection = camera ? camera.projectionMatrix :
+                Matrix4x4.Perspective(60f, (float)descriptor.width / descriptor.height, 0.1f, 1000f);
+            float reference = radius * 0.002f / Mathf.Sqrt(3f);
+            float stepX = descriptor.width * Mathf.Abs(projection.m00) * reference;
+            float stepY = descriptor.height * Mathf.Abs(projection.m11) * reference;
 
             return new PassSettings
             {
@@ -505,11 +522,11 @@ namespace Tsukuyomi.Rendering
                 NormalTest = Mathf.Max(0.001f, _settings.NormalTest),
                 MaxDistance = Mathf.Max(0.0f, _settings.MaxDistance),
                 Color = _settings.SssColor,
-                RandomizedRotation = _settings.RandomizedRotation,
+                RandomizedRotation = _settings.RandomizedRotation && _settings.DitherIntensity > 0.0f,
                 DitherScale = _settings.DitherScale,
                 DitherIntensity = Mathf.Clamp01(_settings.DitherIntensity),
-                VerticalOffsetScale = new Vector4(0.0f, descriptor.height * radius * 0.002f * fovCompensation, 0.0f, 0.0f),
-                HorizontalOffsetScale = new Vector4(descriptor.width * radius * 0.002f * fovCompensation, 0.0f, 0.0f, 0.0f)
+                VerticalOffsetScale = new Vector4(0.0f, stepY, 0.0f, 0.0f),
+                HorizontalOffsetScale = new Vector4(stepX, 0.0f, 0.0f, 0.0f)
             };
         }
 
@@ -537,7 +554,7 @@ namespace Tsukuyomi.Rendering
             unsafeCommand.SetGlobalTexture(SkinDepthTextureId, depthTexture);
             unsafeCommand.SetGlobalTexture(SkinNormalsTextureId, normalsTexture);
             unsafeCommand.SetGlobalTexture(SkinMaskTextureId, maskTexture);
-            if (noiseTexture != null)
+            if (settings.RandomizedRotation && noiseTexture != null)
                 command.SetGlobalTexture(NoiseTextureId, noiseTexture);
             command.SetGlobalVector(BlitScaleBiasId, new Vector4(1, 1, 0, 0));
             command.SetGlobalVector(BlitTextureTexelSizeId, new Vector4(1.0f / width, 1.0f / height, width, height));

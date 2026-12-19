@@ -241,6 +241,7 @@ half4 TsukuyomiSpecularPBRMaskFragment(TsukuyomiSpecularPBRVaryings input) : SV_
 #else
     TsukuyomiAlpha(SampleBaseMap(input.uv).a, _BaseColor, _Cutoff);
 #if defined(LOD_FADE_CROSSFADE)
+    input.positionCS.xy *= _TsukuyomiSpecularPBRSSSLightingScale.xy;
     LODFadeCrossFade(input.positionCS);
 #endif
     return saturate(SampleSpecularPBRMask(input.uv).a);

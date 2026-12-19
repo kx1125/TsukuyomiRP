@@ -29,7 +29,7 @@ namespace Tsukuyomi.Rendering
             {
                 if (_shader != shader)
                 {
-                    _supported = false;
+                    // A shader with missing kernels must not invalidate the cached program's support flag.
                     if (!shader.HasKernel("Clear") || !shader.HasKernel("Scatter") ||
                         !shader.HasKernel("Seed") || !shader.HasKernel("Resolve"))
                     {

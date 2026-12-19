@@ -74,7 +74,7 @@ namespace Tsukuyomi.Rendering
         private readonly List<MaterialKey> _deadMaterials = new();
         private readonly List<Material> _sourceMaterials = new();
         private readonly List<Renderer> _outlineRenderers = new();
-        private readonly List<DrawCall> _outlineDraws = new();
+        private readonly List<DrawCall> _pendingDraws = new();
         private readonly HashSet<Renderer> _recordedRenderers = new();
         private readonly Plane[] _frustum = new Plane[6];
         private Shader _shader;
@@ -90,6 +90,7 @@ namespace Tsukuyomi.Rendering
         protected override bool ResolveSettings(RenderPassBase profile, UnityEngine.Rendering.VolumeStack stack, out XrayRenderParameters parameters)
         {
             SceneEffectCameras.Prune(CameraRenderers);
+            SceneEffectCameras.Prune(_entries);
             return SceneEffectSettings.Resolve(profile as XrayRenderPass, stack, out parameters);
         }
         protected override void ApplyAnimation(ref XrayRenderParameters parameters, in ScanAnimationParameters animation)
@@ -132,10 +133,20 @@ namespace Tsukuyomi.Rendering
 
         internal bool HasHighlight(Camera camera)
         {
-            if (!HighlightAllowed) return false;
-            if (!TryGetActiveParameters(camera, out var p) || p.Intensity <= 0f || p.Coverage.Blend <= 0f
-                || !TryGetRenderers(camera, out var entries)) return false;
-            for (int i = 0; i < entries.Length; i++) if (entries[i].Role == RendererMaskRole.Xray && entries[i].Renderer && entries[i].Tag > 0) return true;
+            return HighlightAllowed && TryGetActiveParameters(camera, out var p)
+                && p.Intensity > 0f && p.Coverage.Blend > 0f && HasEntries(camera, RendererMaskRole.Xray);
+        }
+
+        private static bool Eligible(Camera camera, Renderer renderer) =>
+            renderer && renderer.enabled && !renderer.forceRenderingOff && renderer.gameObject.activeInHierarchy
+            && (camera.cullingMask & (1 << renderer.gameObject.layer)) != 0;
+
+        private bool HasEntries(Camera camera, RendererMaskRole role)
+        {
+            if (!TryGetRenderers(camera, out var entries)) return false;
+            foreach (var entry in entries)
+                if (entry.Role == role && (role == RendererMaskRole.Excluded || entry.Tag > 0)
+                    && Eligible(camera, entry.Renderer)) return true;
             return false;
         }
 
@@ -144,7 +155,7 @@ namespace Tsukuyomi.Rendering
         private bool Configure(in FrameContext frame, bool excludedRequired)
         {
             var camera = frame.CameraData.camera;
-            if (excludedRequired && TryGetRenderers(camera, out _)) _excludedRequests.Add(camera);
+            if (excludedRequired && HasEntries(camera, RendererMaskRole.Excluded)) _excludedRequests.Add(camera);
             else _excludedRequests.Remove(camera);
             if (!HasHighlight(camera) && !_excludedRequests.Contains(camera) && !NeedsOutlineMask(frame.URPFrameData)) return false;
             if (!TsukuyomiRenderPipelineResourcesProvider.TryGet(out var resources)) return false;
@@ -226,14 +237,16 @@ namespace Tsukuyomi.Rendering
             descriptor.memoryless = RenderTextureMemoryless.None;
 
             GeometryUtility.CalculateFrustumPlanes(camera.cullingMatrix, _frustum);
-            if (HasHighlight(camera) || _excludedRequests.Contains(camera))
-                RecordScanMasks(graph, camera, cameraDepth, descriptor);
+            // Filter before allocation. Target and exclusion masks have independent consumers.
+            if (HasHighlight(camera) && PopulateDraws(camera, false))
+                RecordTargetMask(graph, descriptor);
+            if (_excludedRequests.Contains(camera) && PopulateDraws(camera, true))
+                RecordExclusions(graph, cameraDepth, descriptor);
             if (NeedsOutlineMask(graph.FrameData))
                 RecordOutlineMask(graph, camera, cameraDepth, descriptor);
         }
 
-        private void RecordScanMasks(in FeatureGraphContext graph, Camera camera, TextureHandle cameraDepth,
-            RenderTextureDescriptor descriptor)
+        private void RecordTargetMask(in FeatureGraphContext graph, RenderTextureDescriptor descriptor)
         {
             descriptor.graphicsFormat = GraphicsFormat.R16G16B16A16_SFloat;
             TextureDesc targetDesc = new(descriptor)
@@ -262,11 +275,13 @@ namespace Tsukuyomi.Rendering
                 node.ColorAttachment(targetMask, access: AccessFlags.Write);
                 node.DepthAttachment(targetDepth, AccessFlags.ReadWrite);
                 node.Data.ShaderPass = 0;
-                PopulateDraws(node.Data.Draws, camera, false);
+                CopyDraws(node.Data);
                 node.SetRenderFunc(static (data, context) => Draw(data, context));
             }
+        }
 
-            descriptor.depthStencilFormat = GraphicsFormat.None;
+        private void RecordExclusions(in FeatureGraphContext graph, TextureHandle cameraDepth, RenderTextureDescriptor descriptor)
+        {
             descriptor.graphicsFormat = GraphicsFormat.R8_UNorm;
             TextureDesc excludedDesc = new(descriptor)
             {
@@ -282,7 +297,7 @@ namespace Tsukuyomi.Rendering
                 node.ReadTexture(cameraDepth);
                 node.ColorAttachment(excludedMask, access: AccessFlags.Write);
                 node.Data.ShaderPass = 1;
-                PopulateDraws(node.Data.Draws, camera, true);
+                CopyDraws(node.Data);
                 node.SetRenderFunc(static (data, context) => Draw(data, context));
             }
         }
@@ -290,7 +305,7 @@ namespace Tsukuyomi.Rendering
         private void RecordOutlineMask(in FeatureGraphContext graph, Camera camera, TextureHandle cameraDepth,
             RenderTextureDescriptor descriptor)
         {
-            _outlineDraws.Clear();
+            _pendingDraws.Clear();
             _recordedRenderers.Clear();
             var roots = SceneOutlineExclude.ActiveRoots;
             for (int i = 0; i < roots.Count; i++)
@@ -299,10 +314,10 @@ namespace Tsukuyomi.Rendering
                 if (!root) continue;
                 root.GetComponentsInChildren(false, _outlineRenderers);
                 foreach (var renderer in _outlineRenderers)
-                    AddRendererDraws(_outlineDraws, camera, renderer, OutlineExclusionTag);
+                    AddRendererDraws(_pendingDraws, camera, renderer, OutlineExclusionTag);
             }
             _outlineRenderers.Clear();
-            if (_outlineDraws.Count == 0) return;
+            if (_pendingDraws.Count == 0) return;
 
             descriptor.graphicsFormat = GraphicsFormat.R8_UNorm;
             var desc = new TextureDesc(descriptor)
@@ -315,30 +330,36 @@ namespace Tsukuyomi.Rendering
             graph.FrameData.GetOrCreate<ScanEffectFrameResources>().OutlineExclusion =
                 node.ColorAttachment(desc, access: AccessFlags.Write);
             node.Data.ShaderPass = 1;
-            node.Data.Draws.Clear();
-            node.Data.Draws.AddRange(_outlineDraws);
+            CopyDraws(node.Data);
             node.SetRenderFunc(static (data, context) => Draw(data, context));
-            _outlineDraws.Clear();
         }
 
-        private void PopulateDraws(List<DrawCall> draws, Camera camera, bool excluded)
+        private void CopyDraws(MaskData data)
         {
-            draws.Clear(); _recordedRenderers.Clear();
-            if (!TryGetRenderers(camera, out var entries)) return;
-            if (!excluded && !HasHighlight(camera)) return;
-            if (excluded && !_excludedRequests.Contains(camera)) return;
+            data.Draws.Clear();
+            data.Draws.AddRange(_pendingDraws);
+            _pendingDraws.Clear();
+            _recordedRenderers.Clear();
+            _sourceMaterials.Clear();
+        }
+
+        private bool PopulateDraws(Camera camera, bool excluded)
+        {
+            _pendingDraws.Clear();
+            _recordedRenderers.Clear();
+            if (!TryGetRenderers(camera, out var entries)) return false;
             for (int i = 0; i < entries.Length; i++)
             {
                 var entry = entries[i];
                 if ((entry.Role == RendererMaskRole.Excluded) != excluded || (!excluded && entry.Tag <= 0)) continue;
-                AddRendererDraws(draws, camera, entry.Renderer, excluded ? 0 : entry.Tag);
+                AddRendererDraws(_pendingDraws, camera, entry.Renderer, excluded ? 0 : entry.Tag);
             }
+            return _pendingDraws.Count != 0;
         }
 
         private void AddRendererDraws(List<DrawCall> draws, Camera camera, Renderer renderer, int tag)
         {
-            if (!renderer || !renderer.enabled || renderer.forceRenderingOff || !renderer.gameObject.activeInHierarchy
-                || (camera.cullingMask & (1 << renderer.gameObject.layer)) == 0
+            if (!Eligible(camera, renderer)
                 || !GeometryUtility.TestPlanesAABB(_frustum, renderer.bounds) || !_recordedRenderers.Add(renderer)) return;
             Mesh mesh = null;
             if (renderer is SkinnedMeshRenderer skinned)

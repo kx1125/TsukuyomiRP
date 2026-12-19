@@ -22,6 +22,7 @@ namespace Tsukuyomi.Rendering
             _masks = new TsukuyomiFsr3ManualMaskPass();
             var capture = plan.AddNative(_capture, RenderPassEvent.BeforeRenderingTransparents, () => _active);
             // The reactive mask compares against the fully composited opaque scene, including its outlines.
+            plan.Requires(capture, ObjectOutlinePass.ColorBeforeTransparents, optional: true);
             plan.Requires(capture, SceneEffectPass.ColorBeforeTransparents, optional: true);
             plan.After(plan.AddNative(_masks, RenderPassEvent.BeforeRenderingPostProcessing - 1, () => _manual), capture);
         }

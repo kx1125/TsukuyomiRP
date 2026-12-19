@@ -45,6 +45,8 @@ namespace Tsukuyomi.Rendering
                 ownsPost: true, hasOutline: _outlineSettings != null);
             const RenderPassEvent stage = RenderPassEvent.BeforeRenderingTransparents;
             var mask = plan.Add(_mask, stage, () => _mask.Prepared, ResolveOpaqueStage);
+            // Opening may sample the current color before the shared composite.
+            plan.Requires(mask, ObjectOutlinePass.ColorBeforeTransparents, optional: true);
             PassPlanNode opening = null, xray = null;
             if (_opening != null) { opening = plan.Add(_opening, stage, () => _opening.Prepared, ResolveOpaqueStage); plan.After(opening, mask, true); }
             if (_xraySettings != null)
@@ -86,7 +88,8 @@ namespace Tsukuyomi.Rendering
             if (!_composite.Prepared && _grid?.Prepared != true) return RenderPassEvent.BeforeRenderingTransparents;
             // URP copies camera color between the AfterRenderingSkybox and BeforeRenderingTransparents ranges.
             bool drawsEdges = (_outlineSettings != null && context.Frame.URPFrameData.Get<ScanEffectFrameResources>().Outline.Visible)
-                || _composite.HasScan(context.Camera);
+                || _composite.HasScan(context.Camera)
+                || context.Find<ObjectOutlinePass>()?.IsActive(context.Frame) == true;
             return drawsEdges ? RenderPassEvent.BeforeRenderingTransparents : RenderPassEvent.BeforeRenderingTransparents - 1;
         }
     }

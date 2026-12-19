@@ -121,6 +121,7 @@ Shader "TsukuyomiRP/Toon/EnvironmentCommon"
             #pragma target 2.0
             #pragma vertex ToonOutlineVertex
             #pragma fragment ToonOutlineFragment
+            #pragma multi_compile_fragment _ _EXPOSURE
             #pragma shader_feature_local_fragment _ALPHATEST_ON
             #pragma multi_compile _ LOD_FADE_CROSSFADE
             #pragma multi_compile_instancing

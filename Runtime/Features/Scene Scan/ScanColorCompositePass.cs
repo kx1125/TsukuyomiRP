@@ -49,9 +49,8 @@ namespace Tsukuyomi.Rendering
 
         internal bool HasScan(Camera camera) => _post != null && _post.TryGetActive(camera, out _)
             && _post.IsEffectEnabled(camera, ScanPostEffect.Scan);
-        private bool HasOpening(Camera camera) => _opening != null && _opening.TryGetActiveParameters(camera, out var p) && p.Coverage.Blend > 0f;
         private bool HasXray(Camera camera) => _xray != null && _xray.HasHighlight(camera);
-        internal bool HasSceneEffects(Camera camera) => HasScan(camera) || HasOpening(camera) || HasXray(camera);
+        internal bool HasSceneEffects(Camera camera) => HasScan(camera) || _opening?.Prepared == true || HasXray(camera);
         public override bool IsActive(in FrameContext frame) => Enabled && Prepared
             && ((_hasOutline && frame.URPFrameData.Get<ScanEffectFrameResources>().Outline.Visible) || HasSceneEffects(frame.CameraData.camera));
 
@@ -119,15 +118,20 @@ namespace Tsukuyomi.Rendering
             }
             var frame = graph.FrameData.GetOrCreate<ScanEffectFrameResources>();
             bool opening = frame.OpeningActive;
+            ScanCoverageParameters inlineCoverage = default;
+            bool screenOnly = !opening && _opening != null && _opening.TryGetScreenOnly(camera, out inlineCoverage);
             var original = opening ? frame.OriginalColor : source;
             var parameters = ScanPostProcessParameters.Default;
             if (scan) _post.TryGetActive(camera, out parameters);
-            var coverage = scan ? parameters.Coverage : opening ? frame.OpeningCoverage : frame.XrayCoverage;
+            var coverage = scan ? parameters.Coverage : opening ? frame.OpeningCoverage
+                : screenOnly ? inlineCoverage : frame.XrayCoverage;
             Vector4 outlineParams = default;
             TextureHandle stable = TextureHandle.nullHandle;
             Vector2 compositeJitter = Vector2.zero;
             var outline = _hasOutline ? frame.Outline : default;
             bool drawOutline = outline.Visible;
+            // The only Xray target may have been culled while building the draw list.
+            if (!drawOutline && !scan && !opening && !frame.TargetContribution.IsValid()) return;
 #if UNITY_EDITOR || DEVELOPMENT_BUILD
             // Scope markers break native render-pass merging, so only record them during a frame capture.
             using var outlineScope = new RenderGraphProfilingScope(graph.RenderGraph,
@@ -169,7 +173,8 @@ namespace Tsukuyomi.Rendering
                 node.Data.GridFlash = new Vector4(Mathf.Max(0f, parameters.SurfaceGridStrength), scan ? Mathf.Max(0f, parameters.FlashStrength) : 0f,
                     scan ? Mathf.Clamp(parameters.DebugView, 0, 6) : 0f, Mathf.Max(0f, parameters.PulseSpeed));
                 node.Data.GridSettings = new Vector4(Mathf.Max(1f, parameters.GridSubdivisions), Mathf.Clamp01(parameters.BasicIntensity), parameters.Reveal, parameters.Random01);
-                node.Data.Modules = new Vector4(scan ? 1f : 0f, opening ? 1f : 0f, contribution.IsValid() ? 1f : 0f, 0f);
+                node.Data.Modules = new Vector4(scan ? 1f : 0f, opening ? 1f : screenOnly ? 2f : 0f,
+                    contribution.IsValid() ? 1f : 0f, inlineCoverage.ScreenProgress);
                 node.Data.DrawOutline = drawOutline;
                 node.Data.StableCoverage = node.ReadTexture(stable);
                 node.Data.OutlineJitter = compositeJitter;

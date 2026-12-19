@@ -52,9 +52,26 @@ namespace Tsukuyomi.Rendering
         public override void CollectTextureSlots(List<TextureSlot> slots) { slots.Add(_source); slots.Add(_depth); }
         public override bool IsActive(in FrameContext frame) => Prepared && TryGetActiveParameters(frame.CameraData.camera, out var p) && p.Coverage.Blend > 0f;
 
+        // If both UVs are unchanged, the composite needs only the screen opening.
+        // In particular a completed world scan may still be closing on screen.
+        internal bool TryGetScreenOnly(Camera camera, out ScanCoverageParameters coverage)
+        {
+            coverage = default;
+            if (!TryGetActiveParameters(camera, out var p) || p.Coverage.Blend <= 0f || !ScreenOnly(p)) return false;
+            coverage = p.Coverage;
+            return true;
+        }
+
+        private static bool ScreenOnly(in VoxelTransitionParameters p) =>
+            (p.SamplingCompleted || p.SamplingStrength <= 0f)
+            && (p.DistortionStrength <= 0f || p.Coverage.ScreenProgress >= 1f);
+
         private bool Configure(Camera camera)
         {
-            if (!TryGetActiveParameters(camera, out var p) || p.Coverage.Blend <= 0f) return false;
+            if (!TryGetActiveParameters(camera, out var p) || p.Coverage.Blend <= 0f || ScreenOnly(p)) return false;
+            if (SystemInfo.supportedRenderTargetCount < 3 ||
+                !SupportsAttachment(GraphicsFormat.R32G32B32A32_SFloat) || !SupportsAttachment(GraphicsFormat.R32_SFloat))
+                return false;
             if (!TsukuyomiRenderPipelineResourcesProvider.TryGet(out var resources)) return false;
             var shader = resources.VoxelTransitionShader;
             if (!shader)
@@ -71,6 +88,10 @@ namespace Tsukuyomi.Rendering
             return _material != null;
         }
 
+        private static bool SupportsAttachment(GraphicsFormat format) =>
+            SystemInfo.IsFormatSupported(format, GraphicsFormatUsage.Render)
+            && SystemInfo.IsFormatSupported(format, GraphicsFormatUsage.Sample);
+
         private sealed class Data
         {
             public Material Material;
@@ -82,7 +103,8 @@ namespace Tsukuyomi.Rendering
         {
             if (!_material || !TryGetActiveParameters(graph.CameraData.camera, out var p)) return;
             var source = graph.GetTexture(_source); var depth = graph.GetTexture(_depth);
-            if (!source.IsValid() || !depth.IsValid() || graph.Resources.IsActiveTargetBackBuffer) return;
+            if (!source.IsValid() || !depth.IsValid() || graph.Resources.IsActiveTargetBackBuffer
+                || graph.RenderGraph.GetTextureDesc(source).bindTextureMS) return;
             var sampledDesc = ScanEffectShaderData.ColorDesc(graph, source, "VoxelTransitionSampled", GraphicsFormat.R32G32B32A32_SFloat);
             var distortedDesc = ScanEffectShaderData.ColorDesc(graph, source, "VoxelTransitionDistorted", GraphicsFormat.R32G32B32A32_SFloat);
             var maskDesc = ScanEffectShaderData.ColorDesc(graph, source, "VoxelTransitionScreenMask", GraphicsFormat.R32_SFloat);

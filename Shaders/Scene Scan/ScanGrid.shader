@@ -13,8 +13,10 @@ Shader "Hidden/Tsukuyomi RP/Scene Scan/Grid"
             #pragma vertex Vert
             #pragma fragment Frag
             #pragma multi_compile_instancing
+            #pragma multi_compile_fragment _ _EXPOSURE
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/ProjectionUtils.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareExposureTexture.hlsl"
 
             TEXTURE2D_X(_ScanGridDepth);
             TEXTURE2D_X(_ScanGridExcluded);
@@ -121,7 +123,7 @@ Shader "Hidden/Tsukuyomi RP/Scene Scan/Grid"
                 float boost = lerp(lerp(2.0, 5.0, input.isLine), lerp(5.0, 3.0, input.isLine), blocked);
                 float emission = baseColorScale * lerp(1.0, blockedEmission, blocked)
                     * (1.0 + ring * (boost - 1.0) + pulse * 0.75) * _ScanGridStyle.z;
-                return half4(_ScanGridColor.rgb * emission, saturate(alpha));
+                return half4(ClampExposed(_ScanGridColor.rgb * emission * GetPreExposureMultiplier()), saturate(alpha));
             }
             ENDHLSL
         }

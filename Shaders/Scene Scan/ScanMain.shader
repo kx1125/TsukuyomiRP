@@ -78,7 +78,10 @@ Shader "Hidden/Tsukuyomi RP/Scene Scan/Main"
                 float rawDepth = SampleSceneDepth(uv);
                 bool hasSurface = !IsSky(rawDepth);
                 bool scan = _ScanModuleFlags.x > 0.5;
-                bool opening = _ScanModuleFlags.y > 0.5;
+                float exposure = GetPreExposureMultiplier();
+                float3 accent = ClampExposed(_ScanDebugColor.rgb * exposure);
+                bool opening = _ScanModuleFlags.y == 1.0;
+                bool screenOnly = _ScanModuleFlags.y == 2.0;
                 half4 source = opening ? SAMPLE_TEXTURE2D_X(_TransitionSampled, sampler_PointClamp, uv) : original;
                 half3 outsideScan = opening ? SAMPLE_TEXTURE2D_X(_TransitionDistorted, sampler_PointClamp, uv).rgb : original.rgb;
                 float transitionScreenMask = opening ? SAMPLE_TEXTURE2D_X(_TransitionScreenMask, sampler_PointClamp, uv).r : 1.0;
@@ -88,7 +91,7 @@ Shader "Hidden/Tsukuyomi RP/Scene Scan/Main"
                 // Use the depth target's actual size so render scale does not change their screen-space width.
                 float outlinePixels = max(1.0, _CameraDepthTexture_TexelSize.w * (1.5 / 1080.0));
                 float2 outlineStep = _CameraDepthTexture_TexelSize.xy * outlinePixels;
-                float screenMask = transitionScreenMask;
+                float screenMask = screenOnly ? ScreenOpening(uv, _ScanModuleFlags.w) : transitionScreenMask;
                 float3 result = source.rgb;
                 float2 masks = 0.0;
                 float3 normalWS = float3(0.0, 1.0, 0.0);
@@ -103,7 +106,7 @@ Shader "Hidden/Tsukuyomi RP/Scene Scan/Main"
                 #if defined(HAS_SCENE_OUTLINE)
                     needEdges = true;
                     useNormals = scan || _SceneOutlineParams.w >= 0.0;
-                    float3 lineColor = ClampExposed(_SceneOutlineColor.rgb * GetPreExposureMultiplier());
+                    float3 lineColor = ClampExposed(_SceneOutlineColor.rgb * exposure);
                     float baseAlpha = 0.0;
                 #endif
                 float outline = 0.0;
@@ -180,27 +183,27 @@ Shader "Hidden/Tsukuyomi RP/Scene Scan/Main"
                     float glow = steadyGlow * masks.x + boostGlow * masks.y;
                     glow += (outline * _ScanStyleParams.z * 0.1 + fresnel * _ScanStyleParams.w * 0.5
                         + dots * _ScanGridFlash.x) * pulse * masks.x;
-                    result += _ScanDebugColor.rgb * glow;
+                    result += accent * glow;
 
                     if (_ScanGridFlash.z > 0.5 && _ScanGridFlash.z < 1.5)
                     {
                         float3 cell = floor(positionWS / _ScanGridRange.x + 0.5);
                         float checker = frac((cell.x + cell.y + cell.z) * 0.5) >= 0.5;
-                        result = lerp(source.rgb, _ScanDebugColor.rgb * lerp(0.15, 0.7, checker), masks.x);
+                        result = lerp(source.rgb, accent * lerp(0.15, 0.7, checker), masks.x);
                     }
                 }
 
                 if (_ScanGridFlash.z > 1.5 && _ScanGridFlash.z < 2.5) return half4(masks, 0.0, 1.0);
                 if (_ScanGridFlash.z > 2.5 && _ScanGridFlash.z < 3.5) return half4(normalWS * 0.5 + 0.5, 1.0);
                 if (_ScanGridFlash.z > 3.5 && _ScanGridFlash.z < 4.5)
-                    return half4(target.x == 1.0, target.x == 2.0, excluded, 1.0);
+                    return half4(target.x == 1.0, target.x > 1.5, excluded, 1.0);
                 if (_ScanGridFlash.z > 4.5 && _ScanGridFlash.z < 5.5)
                     return half4((target.y / _ScanGridRange.y).xxx, 1.0);
                 if (_ScanGridFlash.z > 5.5) return half4(excluded.xxx, 1.0);
 
                 // UE's Scene Reveal is a constant color outside the world scan, inside the screen opening.
                 // Its alpha curve brings the reveal from 3% to full color between t=.6 and t=1.
-                float3 revealColor = _ScanDebugColor.rgb * lerp(0.03, 1.0, saturate(_ScanGridSettings.z));
+                float3 revealColor = accent * lerp(0.03, 1.0, saturate(_ScanGridSettings.z));
                 result += (revealColor - source.rgb) * (1.0 - masks.x) * (hasSurface && _ScanModuleFlags.x > 0.5 ? 1.0 : 0.0);
 
                 #if defined(HAS_SCENE_OUTLINE)
@@ -209,13 +212,13 @@ Shader "Hidden/Tsukuyomi RP/Scene Scan/Main"
                     result = lerp(result, lineColor, baseAlpha * (1.0 - masks.x));
                     outsideScan = lerp(outsideScan, lineColor, baseAlpha);
                 #endif
-                result += SAMPLE_TEXTURE2D_X(_XrayContribution, sampler_PointClamp, uv).rgb;
+                result += ClampExposed(SAMPLE_TEXTURE2D_X(_XrayContribution, sampler_PointClamp, uv).rgb * exposure);
 
                 // UE blends the distorted original scene into the voxel-sampled world scan.
                 // Applying pixelation after this composite loses the scene detail under Reveal.
                 result = lerp(outsideScan, result, screenMask);
                 // Flash is added after the screen blend; the UE material reads its RGB and ignores its alpha.
-                result += _ScanDebugColor.rgb * _ScanCurveParams.w * _ScanGridFlash.y;
+                result += accent * _ScanCurveParams.w * _ScanGridFlash.y;
                 result = lerp(baseColor, result, saturate(_ScanCurveParams.x) * (1.0 - saturate(excluded)));
                 return half4(result, original.a);
             }

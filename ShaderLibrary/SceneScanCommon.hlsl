@@ -69,12 +69,23 @@ float2 VoxelSceneUV(float2 uv, float rawDepth)
     return lerp(uv, voxelUV, _ScanTransitionParams.x);
 }
 
+float ScreenExpansionFactor(float2 cell, float progress)
+{
+    return (length(cell) + 1.6 - (sqrt(2.0) + 1.6) * progress) / 0.8;
+}
+
+float ScreenOpening(float2 uv, float progress)
+{
+    float2 cell = (round(uv * 10.0) / 10.0 - 0.5) * 2.0;
+    return 1.0 - saturate(ScreenExpansionFactor(cell, progress));
+}
+
 float3 ScreenExpansion(float2 uv)
 {
     // MF_RadialDistortion defaults: 10 UV cells, width .4, inner .5, outer .25.
     // The quantized direction and mask create the block-shaped expanding transition.
     float2 q = (round(uv * 10.0) / 10.0 - 0.5) * 2.0;
-    float x = (length(q) + 1.6 - (sqrt(2.0) + 1.6) * _ScanCurveParams.z) / 0.8;
+    float x = ScreenExpansionFactor(q, _ScanCurveParams.z);
     float inner = 1.0 - saturate(x);
     float ring = saturate(x) * (1.0 - saturate(x - 1.0));
     float2 direction = q * rsqrt(max(dot(q, q), 0.000001));

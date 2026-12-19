@@ -22,7 +22,7 @@ namespace Tsukuyomi.Rendering
             if (!Owner.TryGetActive(camera, out var p)) return false;
             var effects = Owner.GetEffects(camera);
             if (Program == 0) return (effects & ScanPostEffect.VoxelGlitch) != 0 && p.VoxelStrength > 0f
-                && p.VoxelTransitionWeight > 0f && (p.Coverage.Mode == ScanCoverageMode.Full || p.Coverage.Progress < .9999f);
+                && p.VoxelTransitionWeight > 0f && (p.Coverage.Mode == ScanCoverageMode.Full || (p.Coverage.Progress < .9999f && p.Reveal < 1f));
             return p.GlitchStrength > 0f && (((effects & ScanPostEffect.HorizontalGlitch) != 0 && Mathf.Abs(p.HorizontalGlitch) > .00001f)
                 || ((effects & ScanPostEffect.ChromaticSplit) != 0 && Mathf.Abs(p.ChromaticSplit) > .00001f));
         }
@@ -64,7 +64,9 @@ namespace Tsukuyomi.Rendering
             if (!_material || graph.Resources.IsActiveTargetBackBuffer || !Owner.TryGetActive(graph.CameraData.camera, out var p)) return;
             var source = graph.GetTexture(_source); if (!source.IsValid()) return;
             var depth = graph.GetTexture(_depth); if (Program == 0 && !depth.IsValid()) return;
-            var outputDesc = TextureDescriptors.ColorLike(graph.RenderGraph.GetTextureDesc(source), Program == 0 ? "ScanVoxelOutput" : "ScanHorizontalOutput");
+            var sourceDesc = graph.RenderGraph.GetTextureDesc(source);
+            if (sourceDesc.bindTextureMS) return;
+            var outputDesc = TextureDescriptors.ColorLike(sourceDesc, Program == 0 ? "ScanVoxelOutput" : "ScanHorizontalOutput");
             TextureHandle output;
             using (var node = graph.AddRaster<Data>(Name))
             {

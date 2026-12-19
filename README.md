@@ -91,6 +91,8 @@ TsukuyomiScanPostProcessPass.SetCameraEffectEnabled(camera, ScanPostEffect.Chrom
 TsukuyomiScanPostProcessPass.ClearCamera(camera);
 ```
 
+Each effect switch overrides only the specified bits. Clearing camera overrides restores the current Profile, Volume and instance values. Use [Scene effects](Documentation~/SceneEffects.md#execution-and-precision) to check mask dependencies, screen-only transitions, pre-exposure and transparent ordering.
+
 SpatialGridRender can run independently with full coverage; its current Mesh backend remains private so future particle or Compute Shader implementations can retain the public parameter API.
 
 See [Scene effect APIs](Documentation~/SceneEffects.md) for coverage, animation, renderer registration, resource cleanup and execution order, and the [feature development guide](Documentation~/FeatureDevelopmentGuide.md) for custom Pass integration.

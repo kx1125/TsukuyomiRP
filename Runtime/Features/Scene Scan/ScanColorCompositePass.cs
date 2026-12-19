@@ -103,6 +103,13 @@ namespace Tsukuyomi.Rendering
                 _temporal.Release(camera);
                 return;
             }
+            var sourceDesc = graph.RenderGraph.GetTextureDesc(source);
+            // The fullscreen material reads resolved color, never a raw multisample texture.
+            if (sourceDesc.bindTextureMS)
+            {
+                _temporal.Release(camera);
+                return;
+            }
             bool scan = HasScan(camera);
             TextureHandle normals = graph.GetTexture(_normals);
             if (_requiresNormals && !normals.IsValid())
@@ -135,7 +142,9 @@ namespace Tsukuyomi.Rendering
                     stable = _temporal.Record(graph, depth, normals, graph.GetTexture(_motion), frame.OutlineExclusion,
                         outlineParams, _requiresNormals, scan, out compositeJitter);
             }
-            var outputDesc = TextureDescriptors.ColorLike(graph.RenderGraph.GetTextureDesc(source), "SceneEffectComposite");
+            var outputDesc = TextureDescriptors.ColorLike(sourceDesc, "SceneEffectComposite");
+            // Transparent draws will bind this color with the existing camera depth attachment.
+            outputDesc.msaaSamples = sourceDesc.msaaSamples;
             TextureHandle output;
             using (var node = graph.AddRaster<Data>(Name))
             {

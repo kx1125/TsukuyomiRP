@@ -12,7 +12,7 @@
 
 float4 _OutlineSize;       // input pixel dimensions, reciprocal dimensions
 float4 _OutlineParameters; // base radius in UV, relative depth threshold, normal threshold
-float4 _OutlineFlags;      // previous minus current jitter (UV), normal/reset-scan bits, use exclusion
+float4 _OutlineFlags;      // previous minus current jitter (UV), normals/reset-scan/scan-active bits, use exclusion
 float4 _OutlinePreviousViewZ, _OutlineInverseW;
 Texture2D<float2> _OutlineMotion;
 Texture2D<float> _OutlineExclude, _PreviousEyeDepth;
@@ -66,7 +66,9 @@ void Scatter(int2 p : SV_DispatchThreadID)
     int2 owner = Bound(p + ownerOffset);
     float nearEye = LinearEyeDepthConsiderProjection(nearest);
     bool boundary = LinearEyeDepthConsiderProjection(farthest) - nearEye > max(.01, nearEye * .01);
-    _NearestOwnerRW[p] = (ownerOffset.y + 1) * 3 + ownerOffset.x + 1 + (boundary ? 16 : 0);
+    // Two unsigned bits per axis and one bit for the boundary, including R8.
+    uint2 encoded = (uint2)(ownerOffset + 1);
+    _NearestOwnerRW[p] = encoded.x | (encoded.y << 2) | (boundary ? 16u : 0u);
     float2 prev = p + (_OutlineFlags.xy - _OutlineMotion.Load(int3(owner, 0))) * _OutlineSize.xy;
     int2 origin = int2(floor(prev));
     float2 fraction = frac(prev);
@@ -84,13 +86,12 @@ void Scatter(int2 p : SV_DispatchThreadID)
 
 float3 UnitNormal(int2 p) { return SafeNormalize(LoadSceneNormals(p)); }
 
-float2 Deltas(int2 p, int2 radius, float z, float3 normal, inout bool masked)
+float2 PairDelta(int2 p, int2 offset, float z, float3 normal, inout bool masked)
 {
-    const int2 dirs[4] = { int2(1,0), int2(-1,0), int2(0,1), int2(0,-1) };
     float2 delta = 0;
-    [unroll] for (int i = 0; i < 4; i++)
+    [unroll] for (int side = -1; side <= 1; side += 2)
     {
-        int2 q = Bound(p + dirs[i] * radius);
+        int2 q = Bound(p + side * offset);
         if (Excluded(q)) { masked = true; continue; }
         delta.x = max(delta.x, abs(LinearEyeDepthConsiderProjection(LoadSceneDepth(q)) - z));
         if (UseNormals()) delta.y = max(delta.y, length(UnitNormal(q) - normal));
@@ -98,37 +99,75 @@ float2 Deltas(int2 p, int2 radius, float z, float3 normal, inout bool masked)
     return delta;
 }
 
-float2 Coverage(int2 p, float raw, float z, inout bool masked)
+float AxisCoverage(int2 p, int2 axis, float radius, float z, float3 normal, inout bool masked)
 {
-#if UNITY_REVERSED_Z
-    if (raw <= .000001) return 0;
-#else
-    if (raw >= .999999) return 0;
-#endif
+    int2 lo = axis * (int)floor(radius);
+    float2 first = PairDelta(p, lo, z, normal, masked);
+    float2 second = first;
+    if (frac(radius) > .0001)
+        second = PairDelta(p, lo + axis, z, normal, masked);
+    return SceneOutlineAxisCoverage(first, second, frac(radius), z, _OutlineParameters.zw);
+}
+
+float2 Coverage(int2 p, float z, inout bool masked)
+{
     if (masked) return 0;
     float3 normal = UseNormals() ? UnitNormal(p) : 0;
-    int2 baseRadius = max(1, (int2)round(_OutlineParameters.xy * _OutlineSize.xy));
-    int scanRadius = max(1, (int)round(_OutlineSize.y * (1.5/1080.0)));
-    float2 baseDelta = Deltas(p, baseRadius, z, normal, masked);
-    float2 scanDelta = baseDelta;
-    if (any(baseRadius != scanRadius)) scanDelta = Deltas(p, scanRadius.xx, z, normal, masked);
-    return float2(SceneOutlineBaseCoverage(baseDelta, z, _OutlineParameters.zw), SceneOutlineScanStrength(scanDelta, z));
+    float2 radius = max(1.0, _OutlineParameters.xy * _OutlineSize.xy);
+    float x = AxisCoverage(p, int2(1,0), radius.x, z, normal, masked);
+    float y = AxisCoverage(p, int2(0,1), radius.y, z, normal, masked);
+    float scan = 0;
+    if (((uint)_OutlineFlags.z & 4u) != 0)
+    {
+        int step = max(1, (int)round(_OutlineSize.y * (1.5/1080.0)));
+        bool ignored = false;
+        float2 horizontal = PairDelta(p, int2(step,0), z, normal, ignored);
+        float2 vertical = PairDelta(p, int2(0,step), z, normal, ignored);
+        scan = SceneOutlineScanStrength(max(horizontal, vertical), z);
+    }
+    return float2(max(x, y), scan);
+}
+
+// A subpixel rail can disappear at a different jitter phase. Reject a
+// vacated background only with evidence of motion or a wider occluder
+// in the previous depth field, beyond the one-pixel motion neighbourhood.
+bool WasOccluded(int2 p, float expected, float tolerance)
+{
+    int2 radius = max(1, (int2)ceil(_OutlineParameters.xy * _OutlineSize.xy)) + 1;
+    int2 x = int2(radius.x, 0), y = int2(0, radius.y);
+    float4 prior = float4(
+        _PreviousEyeDepth.Load(int3(Bound(p - x), 0)), _PreviousEyeDepth.Load(int3(Bound(p + x), 0)),
+        _PreviousEyeDepth.Load(int3(Bound(p - y), 0)), _PreviousEyeDepth.Load(int3(Bound(p + y), 0)));
+    // A fixed thin feature can still be present one texel further
+    // away. Require motion or a depth change at the center as well.
+    // Stationary coverage reads p, not the jitter-rounded refPixel.
+    float center = _PreviousEyeDepth.Load(int3(p, 0));
+    // A thin vertical edge spans many rows, and a horizontal one
+    // spans many columns. Evidence along just one axis is ambiguous.
+    float limit = expected - tolerance;
+    return any(prior < 0) || (center < limit && any(prior.xy < limit) && any(prior.zw < limit));
 }
 
 void Accumulate(int2 p)
 {
     if (!InBounds(p)) return;
     float raw = LoadSceneDepth(p), z = LinearEyeDepthConsiderProjection(raw);
-    bool masked = Excluded(p);
-    float2 current = Coverage(p, raw, z, masked);
+    // A sky sample has no surface to reproject. Do not let a vacated silhouette
+    // reappear here through either the stable-edge exception or a bilinear tap.
+#if UNITY_REVERSED_Z
+    bool sky = raw <= .000001;
+#else
+    bool sky = raw >= .999999;
+#endif
+    bool masked = sky || Excluded(p);
+    float2 current = Coverage(p, z, masked);
     float age = 1, moment = current.x * current.x;
     // Sign records motion of the nearest surface, including its one-pixel silhouette.
     // A vacated background pixel has zero current velocity, so it needs this previous-frame evidence.
     float storedDepth = z;
 #ifndef SEED_OUTLINE
     uint packed = _NearestOwner.Load(int3(p,0));
-    int index = int(packed & 15);
-    int2 owner = Bound(p + int2(index % 3, index / 3) - 1);
+    int2 owner = Bound(p + int2(packed & 3u, (packed >> 2) & 3u) - 1);
     bool boundary = (packed & 16) != 0;
     float2 velocity = _OutlineMotion.Load(int3(owner,0));
     float speed = length(velocity * _OutlineSize.xy);
@@ -148,7 +187,8 @@ void Accumulate(int2 p)
         float4 previousPoint = _PreviousCoverage.Load(int3(refPixel,0));
         bool previousBoundary = previousPoint.w < 0;
         bool stationary = speed < .05 && savedDepth > 0;
-        bool stableEdge = hits == 1 && speed < .5 && savedDepth > 0 && (boundary || previousBoundary || abs(expected - savedDepth) < tolerance);
+        bool stableEdge = hits == 1 && speed < .5 && savedDepth > 0
+            && (abs(expected - savedDepth) < tolerance || boundary || (stationary && previousBoundary));
         bool surfaceMatches = abs(expected - fake) < tolerance && abs(fake - abs(savedDepth)) < tolerance;
         bool movingBoundary = (boundary && speed > 1) || (savedDepth < 0 && previousBoundary && speed < .5);
         if (!movingBoundary && hits > 0 && fakeBits != 0x7f800000u && (surfaceMatches || stableEdge))
@@ -157,7 +197,8 @@ void Accumulate(int2 p)
             // Repeated bilinear resampling here would spread the line into its neighbours.
             float4 history = stationary ? _PreviousCoverage.Load(int3(p,0))
                 : _PreviousCoverage.SampleLevel(sampler_LinearClamp, (p + .5)*_OutlineSize.zw - velocity, 0);
-            if (history.z >= .99)
+            // A filtered age alone may borrow valid samples across an exclusion.
+            if (previousPoint.z >= .99 && history.z >= .99)
             {
                 // Shorten the tail on moving silhouettes and competing projections.
                 float cap = hits > 1 ? 2.0 : 8.0;
@@ -168,7 +209,16 @@ void Accumulate(int2 p)
                 if (!stationary && oldMoment - history.x*history.x > .04) weight = max(weight, .35);
                 // Scanning can request normals while the base outline is depth-only.
                 // Start its channel from this frame without discarding the base history.
-                if (_OutlineFlags.z >= 2) history.y = current.y;
+                if (((uint)_OutlineFlags.z & 2u) != 0) history.y = current.y;
+                [branch] if (!boundary && current.x == 0 && history.x > 0)
+                {
+                    if (WasOccluded(p, expected, tolerance))
+                    {
+                        history.x = 0;
+                        oldMoment = 0;
+                        age = 1;
+                    }
+                }
                 current = lerp(history.xy, current, weight);
                 moment = lerp(oldMoment, moment, weight);
             }

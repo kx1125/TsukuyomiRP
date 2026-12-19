@@ -15,7 +15,7 @@ namespace Tsukuyomi.Rendering
         public ClampedFloatParameter depthThreshold = new(SceneOutlinePass.DefaultDepthThreshold, .001f, 1f);
         public BoolParameter useNormals = new(true);
         public ClampedFloatParameter normalThreshold = new(SceneOutlinePass.DefaultNormalThreshold, .01f, 2f);
-        [Tooltip("Accumulate edge coverage when this camera uses Tsukuyomi DLSS or FSR3.")]
+        [Tooltip("Accumulate edge coverage with URP temporal AA or a compatible temporal upscaler. Falls back to spatial edges without valid motion.")]
         public BoolParameter temporalStability = new(true);
 
         // URP blends from its stack defaults before the renderer knows the camera's Graph Profile.

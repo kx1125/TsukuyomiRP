@@ -39,6 +39,8 @@ namespace Tsukuyomi.Rendering
             _temporal.Prepare(cameraData, Prepared && outline.Visible && outline.TemporalStability
                 ? TsukuyomiRenderPipelineResourcesProvider.Current.SceneOutlineTemporalShader : null);
         }
+        // PassSession also calls Deactivate after a successful camera render.
+        // Prepare releases ineligible histories. ReleaseCamera handles camera removal.
         public override void Deactivate(Camera camera)
         { Prepared = false; if (_ownsPost) _post?.Deactivate(camera); }
         public override void ReleaseCamera(Camera camera)
@@ -94,13 +96,20 @@ namespace Tsukuyomi.Rendering
 
         public override void RecordGraph(in FeatureGraphContext graph)
         {
-            if (!_material || graph.Resources.IsActiveTargetBackBuffer) return;
             Camera camera = graph.CameraData.camera;
             var source = graph.GetTexture(_source); var depth = graph.GetTexture(_depth);
-            if (!source.IsValid() || !depth.IsValid()) return;
+            if (!_material || graph.Resources.IsActiveTargetBackBuffer || !source.IsValid() || !depth.IsValid())
+            {
+                _temporal.Release(camera);
+                return;
+            }
             bool scan = HasScan(camera);
             TextureHandle normals = graph.GetTexture(_normals);
-            if (_requiresNormals && !normals.IsValid()) return;
+            if (_requiresNormals && !normals.IsValid())
+            {
+                _temporal.Release(camera);
+                return;
+            }
             var frame = graph.FrameData.GetOrCreate<ScanEffectFrameResources>();
             bool opening = frame.OpeningActive;
             var original = opening ? frame.OriginalColor : source;
@@ -124,7 +133,7 @@ namespace Tsukuyomi.Rendering
                     Mathf.Max(.001f, outline.DepthThreshold), outline.UseNormals ? Mathf.Max(.01f, outline.NormalThreshold) : -1f);
                 if (_temporal.Active)
                     stable = _temporal.Record(graph, depth, normals, graph.GetTexture(_motion), frame.OutlineExclusion,
-                        outlineParams, _requiresNormals, out compositeJitter);
+                        outlineParams, _requiresNormals, scan, out compositeJitter);
             }
             var outputDesc = TextureDescriptors.ColorLike(graph.RenderGraph.GetTextureDesc(source), "SceneEffectComposite");
             TextureHandle output;
@@ -171,6 +180,8 @@ namespace Tsukuyomi.Rendering
                     CoreUtils.SetKeyword(m, "_SCENE_OUTLINE", data.DrawOutline && !masked && !temporal);
                     CoreUtils.SetKeyword(m, "_SCENE_OUTLINE_MASKED", masked && !temporal);
                     CoreUtils.SetKeyword(m, "_SCENE_OUTLINE_TEMPORAL", temporal);
+                    if (!temporal) m.SetTexture("_SceneOutlineCoverage", null);
+                    if (!masked || temporal) m.SetTexture("_SceneOutlineExcludedMask", null);
                     if (temporal)
                     {
                         m.SetTexture("_SceneOutlineCoverage", data.StableCoverage);
@@ -180,7 +191,7 @@ namespace Tsukuyomi.Rendering
                     {
                         m.SetVector("_SceneOutlineParams", data.OutlineParams);
                         m.SetVector("_SceneOutlineColor", data.OutlineColor);
-                        if (masked) m.SetTexture("_SceneOutlineExcludedMask", data.OutlineMask);
+                        if (masked && !temporal) m.SetTexture("_SceneOutlineExcludedMask", data.OutlineMask);
                     }
                     m.SetTexture("_TransitionSampled", data.Sampled); m.SetTexture("_TransitionDistorted", data.Distorted);
                     m.SetTexture("_TransitionScreenMask", data.ScreenMask); m.SetTexture("_ScanTargetMask", data.TargetMask);

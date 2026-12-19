@@ -12,9 +12,11 @@ Shader "Hidden/Tsukuyomi RP/Scene Scan/Main"
             #pragma vertex Vert
             #pragma fragment Frag
             #pragma multi_compile_fragment _ _GBUFFER_NORMALS_OCT
+            #pragma multi_compile_fragment _ _EXPOSURE
             #pragma multi_compile_local_fragment _ _SCENE_OUTLINE _SCENE_OUTLINE_MASKED _SCENE_OUTLINE_TEMPORAL
             #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/SceneScanCommon.hlsl"
             #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/SceneOutlineResponse.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareExposureTexture.hlsl"
             TEXTURE2D_X(_TransitionSampled);
             TEXTURE2D_X(_TransitionDistorted);
             TEXTURE2D_X(_TransitionScreenMask);
@@ -54,6 +56,20 @@ Shader "Hidden/Tsukuyomi RP/Scene Scan/Main"
                 return max(horizontal, vertical);
             }
 
+            #if defined(_SCENE_OUTLINE) || defined(_SCENE_OUTLINE_MASKED)
+            float AxisEdge(float2 uv, float2 axis, float radius, float depth, float3 normalWS, bool useNormals)
+            {
+                float2 lo = axis * floor(radius);
+                float2 first = max(CompareEdge(saturate(uv + lo), depth, normalWS, useNormals),
+                                   CompareEdge(saturate(uv - lo), depth, normalWS, useNormals));
+                float2 second = first;
+                if (frac(radius) > 0.0001)
+                    second = max(CompareEdge(saturate(uv + lo + axis), depth, normalWS, useNormals),
+                                 CompareEdge(saturate(uv - lo - axis), depth, normalWS, useNormals));
+                return SceneOutlineAxisCoverage(first, second, frac(radius), depth, _SceneOutlineParams.zw);
+            }
+            #endif
+
             half4 Frag(Varyings input) : SV_Target
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
@@ -87,8 +103,7 @@ Shader "Hidden/Tsukuyomi RP/Scene Scan/Main"
                 #if defined(HAS_SCENE_OUTLINE)
                     needEdges = true;
                     useNormals = scan || _SceneOutlineParams.w >= 0.0;
-                    float takeover = saturate(_ScanCurveParams.x * masks.x * screenMask * (1.0 - excluded));
-                    outlineStep = lerp(max(_CameraDepthTexture_TexelSize.xy, _SceneOutlineParams.xy), outlineStep, takeover);
+                    float3 lineColor = ClampExposed(_SceneOutlineColor.rgb * GetPreExposureMultiplier());
                     float baseAlpha = 0.0;
                 #endif
                 float outline = 0.0;
@@ -109,15 +124,24 @@ Shader "Hidden/Tsukuyomi RP/Scene Scan/Main"
                 {
                     if (useNormals) normalWS = SafeNormal(SampleSceneNormals(uv));
                     float depth = LinearEyeDepthConsiderProjection(rawDepth);
-                    float2 delta = SceneEdgeDifferences(uv, outlineStep, depth, normalWS, useNormals);
-                    outline = SceneOutlineScanStrength(delta, depth);
+                    if (scan)
+                    {
+                        float2 delta = SceneEdgeDifferences(uv, outlineStep, depth, normalWS, true);
+                        outline = SceneOutlineScanStrength(delta, depth);
+                    }
                     #if defined(HAS_SCENE_OUTLINE)
-                        baseAlpha = SceneOutlineBaseCoverage(delta, depth, _SceneOutlineParams.zw) * _SceneOutlineColor.a;
+                        float2 radius = max(1.0, _SceneOutlineParams.xy * _CameraDepthTexture_TexelSize.zw);
+                        float x = AxisEdge(uv, float2(_CameraDepthTexture_TexelSize.x, 0), radius.x, depth, normalWS, useNormals);
+                        float y = AxisEdge(uv, float2(0, _CameraDepthTexture_TexelSize.y), radius.y, depth, normalWS, useNormals);
+                        baseAlpha = max(x, y) * _SceneOutlineColor.a;
+                        #if defined(_SCENE_OUTLINE_MASKED)
+                            if (SAMPLE_TEXTURE2D_X(_SceneOutlineExcludedMask, sampler_PointClamp, uv).r > 0.5) baseAlpha = 0.0;
+                        #endif
                     #endif
                 }
                 #endif
                 #if defined(HAS_SCENE_OUTLINE)
-                    float3 baseColor = lerp(original.rgb, _SceneOutlineColor.rgb, baseAlpha);
+                    float3 baseColor = lerp(original.rgb, lineColor, baseAlpha);
                     if (!scan && !opening && _ScanModuleFlags.z < 0.5) return half4(baseColor, original.a);
                 #else
                     float3 baseColor = original.rgb;
@@ -182,8 +206,8 @@ Shader "Hidden/Tsukuyomi RP/Scene Scan/Main"
                 #if defined(HAS_SCENE_OUTLINE)
                     // Replace the base line only where the scan has arrived. Screen opening
                     // and overall playback fade are applied below, once, to both styles.
-                    result = lerp(result, _SceneOutlineColor.rgb, baseAlpha * (1.0 - masks.x));
-                    outsideScan = lerp(outsideScan, _SceneOutlineColor.rgb, baseAlpha);
+                    result = lerp(result, lineColor, baseAlpha * (1.0 - masks.x));
+                    outsideScan = lerp(outsideScan, lineColor, baseAlpha);
                 #endif
                 result += SAMPLE_TEXTURE2D_X(_XrayContribution, sampler_PointClamp, uv).rgb;
 

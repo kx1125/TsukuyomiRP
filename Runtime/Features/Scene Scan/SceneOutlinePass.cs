@@ -20,7 +20,7 @@ namespace Tsukuyomi.Rendering
         public bool UseNormals = true;
         [Tooltip("Minimum difference between unit surface normals."), Range(.01f, 2f)]
         public float NormalThreshold = DefaultNormalThreshold;
-        [Tooltip("Accumulate geometric line coverage when this camera uses Tsukuyomi DLSS or FSR3.")]
+        [Tooltip("Accumulate edge coverage with URP temporal AA or a compatible temporal upscaler. Falls back to spatial edges without valid motion.")]
         public bool TemporalStability = true;
 
         internal SceneOutlineSettings Resolve(in PassCameraContext context)

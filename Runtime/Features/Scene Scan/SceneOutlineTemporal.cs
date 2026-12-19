@@ -14,18 +14,31 @@ namespace Tsukuyomi.Rendering
         private ComputeShader _shader;
         private int _clear, _scatter, _seed, _resolve;
         private GraphicsFormat _ownerFormat;
-        private bool _supported;
+        private bool _supported, _halfDepth;
         internal bool Active { get; private set; }
 
         internal void Prepare(UniversalCameraData camera, ComputeShader shader)
         {
             Active = false;
+            var target = camera.cameraTargetDescriptor;
+            // The four kernels address one unscaled 2D input grid.
             if (shader && camera.historyManager != null && TsukuyomiUpscalingBridge.Temporal(camera)
+                && !camera.camera.stereoEnabled && !camera.camera.allowDynamicResolution
+                && target.dimension == TextureDimension.Tex2D && target.volumeDepth == 1 && target.msaaSamples == 1
                 && SystemInfo.supportsComputeShaders)
             {
                 if (_shader != shader)
                 {
+                    _supported = false;
+                    if (!shader.HasKernel("Clear") || !shader.HasKernel("Scatter") ||
+                        !shader.HasKernel("Seed") || !shader.HasKernel("Resolve"))
+                    {
+                        Release(camera.camera);
+                        return;
+                    }
                     _shader = shader;
+                    _halfDepth = SupportsUav(GraphicsFormat.R16_SFloat)
+                        && SystemInfo.IsFormatSupported(GraphicsFormat.R16_SFloat, GraphicsFormatUsage.Sample);
                     _clear = shader.FindKernel("Clear");
                     _scatter = shader.FindKernel("Scatter");
                     _seed = shader.FindKernel("Seed");
@@ -87,29 +100,55 @@ namespace Tsukuyomi.Rendering
         private static readonly int CoverageId = Shader.PropertyToID("_CoverageRW");
         private static readonly int EyeDepthId = Shader.PropertyToID("_EyeDepthRW");
 
+        private static bool MatchesInput(RenderGraph graph, TextureHandle texture, int width, int height)
+        {
+            if (!texture.IsValid()) return false;
+            var d = graph.GetTextureDesc(texture);
+            return d.dimension == TextureDimension.Tex2D && d.msaaSamples == MSAASamples.None
+                && (d.sizeMode != TextureSizeMode.Explicit || (d.width == width && d.height == height));
+        }
+
         internal TextureHandle Record(in FeatureGraphContext graph, TextureHandle depth, TextureHandle normals,
-            TextureHandle motion, TextureHandle mask, Vector4 parameters, bool needNormals, out Vector2 compositeJitter)
+            TextureHandle motion, TextureHandle mask, Vector4 parameters, bool needNormals, bool scanActive, out Vector2 compositeJitter)
         {
             compositeJitter = Vector2.zero;
             var cameraData = graph.CameraData;
             var camera = cameraData.camera;
-            if (!Active || !motion.IsValid()) return TextureHandle.nullHandle;
-            var temporal = TsukuyomiTemporalData.Read(graph.FrameData);
-            if (!temporal.TemporalAA || !temporal.Motion.IsValid()) return TextureHandle.nullHandle;
-            var history = cameraData.historyManager.GetHistoryForWrite<SceneOutlineHistory>();
-            if (history == null) return TextureHandle.nullHandle;
-            _histories[camera] = history;
-
             var desc = cameraData.cameraTargetDescriptor;
             int w = desc.width, h = desc.height;
-            var view = cameraData.GetViewMatrix();
-            var projection = GL.GetGPUProjectionMatrix(camera.projectionMatrix, true);
+            var temporal = TsukuyomiTemporalData.Read(graph.FrameData);
+            if (!Active || !temporal.TemporalAA || !temporal.Motion.IsValid()
+                || temporal.Input != new Vector2Int(w, h) || temporal.MotionSize != temporal.Input
+                || temporal.MotionDirection != UpscalingIO.MotionVectorDirection.PreviousFrameToCurrentFrame
+                || temporal.MotionDomain != UpscalingIO.MotionVectorDomain.NDC
+                || !MatchesInput(graph.RenderGraph, motion, w, h) || !MatchesInput(graph.RenderGraph, depth, w, h)
+                || (needNormals && !MatchesInput(graph.RenderGraph, normals, w, h))
+                || (mask.IsValid() && !MatchesInput(graph.RenderGraph, mask, w, h)))
+            {
+                Release(camera);
+                return TextureHandle.nullHandle;
+            }
+            var history = cameraData.historyManager.GetHistoryForWrite<SceneOutlineHistory>();
+            if (history == null)
+            {
+                Release(camera);
+                return TextureHandle.nullHandle;
+            }
+            _histories[camera] = history;
+            var view = temporal.View;
+            var projection = GL.GetGPUProjectionMatrix(temporal.Projection, true);
             var jittered = GL.GetGPUProjectionMatrix(cameraData.GetProjectionMatrix(), true);
             var jitter = temporal.JitterUv;
             // Phase-align the color input for NGX. FSR3 consumes coverage directly on the input grid.
             if (temporal.ResolvedId == "nvidia.dlss4") compositeJitter = jitter;
-            int signature = System.HashCode.Combine(parameters, temporal.ResolvedId, UpscalingController.Revision(camera), camera.pixelWidth, camera.pixelHeight);
-            bool valid = history.Begin(this, cameraData, desc, signature, projection, view, jitter, needNormals,
+            // Half precision relative error is well below the 1.2% rejection threshold.
+            // Keep the full range for long frusta and unsupported storage formats.
+            var depthFormat = _halfDepth && camera.farClipPlane <= 60000f
+                ? GraphicsFormat.R16_SFloat : GraphicsFormat.R32_SFloat;
+            int signature = System.HashCode.Combine(parameters, temporal.ResolvedId, UpscalingController.Revision(camera),
+                temporal.Output, camera.pixelRect, camera.targetTexture, _shader);
+            bool valid = history.Begin(this, cameraData, desc, signature, projection, view, jitter, scanActive,
+                temporal.ResetHistory, depthFormat,
                 out var prevView, out var delta, out bool resetScan);
             using var node = graph.AddCompute<Data>("Tsukuyomi Scene Outline Temporal Coverage");
             var data = node.Data;
@@ -120,7 +159,7 @@ namespace Tsukuyomi.Rendering
             data.GroupsX = (w + 7) / 8;
             data.GroupsY = (h + 7) / 8;
             data.Size = new Vector4(w, h, 1f / w, 1f / h);
-            data.Flags = new Vector4(delta.x, delta.y, (needNormals ? 1 : 0) + (resetScan ? 2 : 0), mask.IsValid() ? 1f : 0f);
+            data.Flags = new Vector4(delta.x, delta.y, (needNormals ? 1 : 0) + (resetScan ? 2 : 0) + (scanActive ? 4 : 0), mask.IsValid() ? 1f : 0f);
             data.Parameters = parameters;
             data.Depth = node.ReadTexture(depth);
             data.Normals = node.ReadTexture(needNormals ? normals : graph.RenderGraph.defaultResources.blackTexture);

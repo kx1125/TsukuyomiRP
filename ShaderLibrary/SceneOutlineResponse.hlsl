@@ -10,4 +10,11 @@ float SceneOutlineBaseCoverage(float2 delta, float eyeDepth, float2 thresholds)
     if (thresholds.y >= 0) edge = max(edge, smoothstep(thresholds.y, thresholds.y * 1.5, delta.y));
     return edge;
 }
+// Width is an output-pixel sampling radius. Interpolate responses (never
+// unrelated depths or normals) between adjacent input texels on each axis.
+float SceneOutlineAxisCoverage(float2 nearDelta, float2 farDelta, float fraction, float z, float2 thresholds)
+{
+    return lerp(SceneOutlineBaseCoverage(nearDelta, z, thresholds),
+                SceneOutlineBaseCoverage(farDelta, z, thresholds), fraction);
+}
 #endif

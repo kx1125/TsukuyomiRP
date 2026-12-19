@@ -22,7 +22,8 @@ namespace Tsukuyomi.Rendering
     public sealed class TsukuyomiSpatialGridRenderPass : CameraEffectPass<SpatialGridParameters>
     {
         private readonly SpatialGridRenderPass _defaults;
-        internal TsukuyomiSpatialGridRenderPass(SpatialGridRenderPass settings) : this() => _defaults = settings;
+        public TsukuyomiSpatialGridRenderPass() { }
+        internal TsukuyomiSpatialGridRenderPass(SpatialGridRenderPass settings) => _defaults = settings;
         internal bool Prepared { get; private set; }
         public override void PrepareRecording(in PassCameraContext context, ref RenderingData data)
         {
@@ -40,7 +41,9 @@ namespace Tsukuyomi.Rendering
         [System.NonSerialized] private readonly Dictionary<Camera, ISpatialGridBackend> _backends = new();
 
         private static readonly List<System.WeakReference<TsukuyomiSpatialGridRenderPass>> Instances = new();
-        public TsukuyomiSpatialGridRenderPass() => Instances.Add(new(this));
+        // Register only backends which can own GPU resources. Repeated renderer
+        // rebuilds should not leave a weak reference for each retired pass.
+        private bool _registered;
         /// <summary>Release backend caches for this camera in every active renderer, independently of camera overrides.</summary>
         public static void ReleaseCameraResources(Camera camera)
         {
@@ -67,6 +70,12 @@ namespace Tsukuyomi.Rendering
 
         private ISpatialGridBackend Backend(Camera camera)
         {
+            if (!_registered)
+            {
+                Instances.RemoveAll(static weak => !weak.TryGetTarget(out _));
+                Instances.Add(new(this));
+                _registered = true;
+            }
             if (!_backends.TryGetValue(camera, out var backend))
                 _backends.Add(camera, backend = new SpatialGridMeshBackend());
             return backend;
@@ -123,6 +132,12 @@ namespace Tsukuyomi.Rendering
         public override void Dispose()
         {
             ReleaseBackends();
+            if (_registered)
+            {
+                for (int i = Instances.Count - 1; i >= 0; i--)
+                    if (!Instances[i].TryGetTarget(out var pass) || ReferenceEquals(this, pass)) Instances.RemoveAt(i);
+                _registered = false;
+            }
             ClearAllCameras();
         }
     }

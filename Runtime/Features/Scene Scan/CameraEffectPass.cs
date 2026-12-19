@@ -17,7 +17,12 @@ namespace Tsukuyomi.Rendering
         internal static State Get(Camera camera)
         {
             if (!camera) throw new ArgumentNullException(nameof(camera));
-            if (!Cameras.TryGetValue(camera, out var state)) Cameras.Add(camera, state = new State());
+            if (!Cameras.TryGetValue(camera, out var state))
+            {
+                // Controls can be published before a renderer exists, with no UpdateSettings to prune them.
+                SceneEffectCameras.Prune(Cameras);
+                Cameras.Add(camera, state = new State());
+            }
             return state;
         }
     }

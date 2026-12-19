@@ -40,7 +40,7 @@ namespace Tsukuyomi.Rendering
             base.Build(plan);
         }
 
-        [System.NonSerialized] private readonly Dictionary<Camera, ScanPostEffect> _effects = new();
+        [System.NonSerialized] private readonly Dictionary<Camera, (ScanPostEffect Mask, ScanPostEffect Values)> _effects = new();
         [System.NonSerialized] private ScanColorCompositePass _standaloneComposite;
         public override string Name => "Tsukuyomi Scan Post Process";
         protected override ScanPostProcessParameters DefaultParameters => ScanPostProcessParameters.Default;
@@ -59,7 +59,7 @@ namespace Tsukuyomi.Rendering
         public static void SetCameraEffectEnabled(Camera camera, ScanPostEffect effect, bool enabled)
         {
             if (!camera) throw new System.ArgumentNullException(nameof(camera));
-            CameraEffects.TryGetValue(camera, out var state);
+            if (!CameraEffects.TryGetValue(camera, out var state)) SceneEffectCameras.Prune(CameraEffects);
             CameraEffects[camera] = (state.Mask | effect, enabled ? state.Values | effect : state.Values & ~effect);
         }
         public new static void ClearCamera(Camera camera)
@@ -69,22 +69,23 @@ namespace Tsukuyomi.Rendering
         internal static void ResetCameraEffects() => CameraEffects.Clear();
         internal void UpdateEffectSettings(Camera camera, RenderPassBase profile, UnityEngine.Rendering.VolumeStack stack)
         {
-            SceneEffectCameras.Prune(CameraEffects); SceneEffectCameras.Prune(_panelEffects);
+            SceneEffectCameras.Prune(CameraEffects); SceneEffectCameras.Prune(_panelEffects); SceneEffectCameras.Prune(_effects);
             if (camera) _panelEffects[camera] = SceneEffectSettings.Effects(profile as ScanPostProcessPass, stack);
         }
 
         public void SetEffectEnabled(Camera camera, ScanPostEffect effect, bool enabled)
         {
             if (!camera) throw new System.ArgumentNullException(nameof(camera));
-            var current = GetEffects(camera);
-            _effects[camera] = enabled ? current | effect : current & ~effect;
+            // Override only the requested bits. Never copy static or Volume flags into an instance.
+            if (!_effects.TryGetValue(camera, out var state)) SceneEffectCameras.Prune(_effects);
+            _effects[camera] = (state.Mask | effect, enabled ? state.Values | effect : state.Values & ~effect);
         }
 
         public bool IsEffectEnabled(Camera camera, ScanPostEffect effect) => camera && (GetEffects(camera) & effect) != 0;
         internal ScanPostEffect GetEffects(Camera camera)
         {
             var effects = camera && _panelEffects.TryGetValue(camera, out var panel) ? panel : ScanPostEffect.All;
-            if (camera && _effects.TryGetValue(camera, out var manual)) effects = manual;
+            if (camera && _effects.TryGetValue(camera, out var manual)) effects = (effects & ~manual.Mask) | (manual.Values & manual.Mask);
             if (camera && CameraEffects.TryGetValue(camera, out var control)) effects = (effects & ~control.Mask) | (control.Values & control.Mask);
             return effects;
         }

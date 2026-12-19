@@ -66,7 +66,9 @@ Assign **TsukuyomiRP/Toon/EnvironmentCommon** to an environment material. The sh
 
 For mesh outlines, add **ObjectOutlinePass** to **AfterOpaque** in the Profile Graph Editor and click **Save & Apply**. By default it draws opaque renderers on the selected layers whose material has an `ObjectOutline` LightMode pass. Set **Outline Color** and **Outline Width** on the material. Width is measured in pixels at 1080p. **Mesh Normal** uses the mesh normals. Choose **Vertex Color** for meshes with smooth tangent-space normals encoded in vertex RGB.
 
-Add **TsukuyomiRP/Object Outline** to a Volume to toggle the outline or set **Distance Fade Start** and **Distance Fade End** in world units. With no fade override, the material width applies at every distance.
+Add **TsukuyomiRP/Object Outline** to a Volume to toggle the outline or set **Distance Fade Start** and **Distance Fade End** in world units. With no fade override, the material width applies at every distance. A zero width or a missing baked normal suppresses the hull. Set the line color in scene space. The shader applies fog and camera pre-exposure once.
+
+The node keeps its **AfterOpaque** slot. It draws after the skybox and any URP opaque color copy, before the scene outline, Enhanced FSR3 opaque capture and transparent objects. Refraction reads a clean background. The expanded hull still writes to live depth. It does not add a velocity pass or request an opaque texture.
 
 ## SceneScan rendering features
 
@@ -80,7 +82,7 @@ SceneScan provides four independent playback modules and an optional persistent 
 | SpatialGridRender | `TsukuyomiSpatialGridRenderPass` | World-space lattice points and connecting lines |
 | Scene Outline | `SceneOutlinePass` | Persistent scene silhouettes and surface creases, with optional character exclusion |
 
-**Scene Outline** draws when both its Profile node and the camera's **Post Processing** switch are enabled. Attach **Scene Outline Exclude** to a character root to exclude its visible renderers. The other four nodes start on standby. Start playback for a camera with `SetCameraEnabled(camera, true)` or turn on the corresponding Volume's `enable` override. Project code owns timing, curves and presets. Scan, voxel glitch, horizontal glitch and chromatic split have separate switches.
+**Scene Outline** draws when both its Profile node and the camera's **Post Processing** switch are enabled. Here **Width** is a sampling radius in output pixels. **Temporal Stability** accumulates geometric coverage on eligible cameras and falls back to spatial edges when motion is unavailable. See [Scene effects](Documentation~/SceneEffects.md#persistent-scene-outline) for history and exclusion rules. Attach **Scene Outline Exclude** to a character root to exclude its visible renderers. The other four nodes start on standby. Start playback for a camera with `SetCameraEnabled(camera, true)` or turn on the corresponding Volume's `enable` override. Project code owns timing, curves and presets. Scan, voxel glitch, horizontal glitch and chromatic split have separate switches.
 
 ```csharp
 TsukuyomiScanPostProcessPass.SetCameraEnabled(camera, true);

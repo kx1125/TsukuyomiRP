@@ -54,6 +54,7 @@ HistoryContinuity 处理帧号、相机、尺寸、比例、路径、投影、�
 ## FSR3 和可选 NR
 
 - 标准 FSR3 的 Reactive Mask 由 URP 根据 Color 生成。STP 使用 Stencil。通过设备实例查询 mask 能力。
-- 增强项选择 `tsukuyomi.fsr3.enhanced`，配置 EnhancedFsr3Options 和 Profile 的 FSR3 Input Masks。扫描及描边合成完成后采样不透明颜色，透明绘制后用 TsukuyomiFsr3Mask LightMode 输出两张 R8 纹理。材质参数为 _Fsr3ReactiveScale 和 _Fsr3CompositionScale。IRenderMaskViewProvider 可为独立图层提供视图和投影。计算节点合并手工值和颜色差分，单次 AMD 调度绑定 reactiveMask 与 transparencyMask。缺失节点或不支持的多视图走标准 FSR3，查看相机状态的 Reason。
+- 增强项选择 `tsukuyomi.fsr3.enhanced`，配置 EnhancedFsr3Options 和 Profile 的 FSR3 Input Masks。URP 按需先复制不含描边的 `_CameraOpaqueTexture` 供折射使用。物体描边、场景描边和扫描合成完成后，增强节点另取透明前的颜色供自动遮罩使用。透明绘制后用 TsukuyomiFsr3Mask LightMode 输出两张 R8 纹理。材质参数为 _Fsr3ReactiveScale 和 _Fsr3CompositionScale。IRenderMaskViewProvider 可为独立图层提供视图和投影。计算节点合并手工值和颜色差分，单次 AMD 调度绑定 reactiveMask 与 transparencyMask。缺失节点或不支持的多视图走标准 FSR3，查看相机状态的 Reason。
+- 场景描边使用当前相机的输入尺寸、去抖投影与运动向量。首帧和历史重置帧只初始化覆盖率。普通 TAA 也可累积。无有效时域输入时用空间边缘，不为描边强制选择超分后端。详见[场景描边](SceneEffects.md#persistent-scene-outline)。
 - [NR 扩展](../Extensions~/tsukuyomi.render-pipelines.neural-rendering/README.md) 需要 Windows D3D12、原生 DLSS、SDR 单视图和兼容设备。单独从扩展 package.json 安装。先让 Unity 的 NVIDIA 模块建立原生 DLSS，再启用扩展节点和 Volume。不要预加载旧 UnityRHI。使用扩展的独立示例 Profile，不要把扩展类型写回主包示例。核对设备、分辨率、格式、NGX 创建和执行结果。
 - `Legacy~/` 仅保存尚未验证等价的旧实现及依赖。未通过画面、设备或性能验收的能力不得据此承诺兼容。完整实验记录位于 PackageDev 的 Docs/TsukuyomiRP-Unity-6.7-Phase2-Upscaling.md。

@@ -4,6 +4,7 @@ using UnityEngine.Rendering;
 
 namespace Tsukuyomi.Rendering.Editor.ShaderGUI
 {
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public sealed class TsukuyomiPBRShaderGUI : UnityEditor.ShaderGUI
     {
         private const string AlphaTestKeyword = "_ALPHATEST_ON";
@@ -206,13 +207,13 @@ namespace Tsukuyomi.Rendering.Editor.ShaderGUI
 
             if (material.HasProperty("_EmissionColor") && material.GetColor("_EmissionColor").maxColorComponent > 0.0f)
             {
-                material.globalIlluminationFlags = MaterialGlobalIlluminationFlags.BakedEmissive;
+                material.globalIlluminationFlags = MaterialGlobalIlluminationFlags.BakedEmission;
             }
 
             ValidateMaterial(material);
         }
 
-        private static void SetupKeywords(Material material)
+        internal static void SetupKeywords(Material material)
         {
             SetKeyword(material, AlphaTestKeyword, GetFloat(material, "_AlphaClip") > 0.5f);
             SetKeyword(material, NormalMapKeyword, material.HasProperty("_BumpMap") && material.GetTexture("_BumpMap") != null);

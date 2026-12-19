@@ -261,6 +261,7 @@ Shader "TsukuyomiRP/Lit/Character/CharacterStandard"
         {
             Name "MotionVectors"
             Tags { "LightMode" = "MotionVectors" }
+            Cull[_Cull]
             ColorMask RG
 
             HLSLPROGRAM
@@ -275,5 +276,5 @@ Shader "TsukuyomiRP/Lit/Character/CharacterStandard"
     }
 
     FallBack "Hidden/Universal Render Pipeline/FallbackError"
-    //CustomEditor "Tsukuyomi.Rendering.Editor.ShaderGUI.TsukuyomiPBRShaderGUI"
+    CustomEditor "Tsukuyomi.Rendering.Editor.ShaderGUI.TsukuyomiStylizedShaderGUI"
 }

@@ -211,7 +211,7 @@ void TsukuyomiPBRForwardFragment(
 
     TsukuyomiPBRInitializeBakedGIData(input, inputData);
 
-    URP_LIGHT_ACCUM4 color = TsukuyomiFragmentToon(inputData, surfaceData);
+    URP_LIGHT_ACCUM4 color = TsukuyomiFragmentToon(inputData, surfaceData, NormalizeNormalPerPixel(input.normalWS));
     color.rgb = TsukuyomiFoggedColor(color.rgb, inputData.fogCoord);
     color.a = OutputAlpha(color.a, IsSurfaceTypeTransparent());
 

@@ -20,9 +20,14 @@
 
 float4 _TsukuyomiPcssPenumbraTint;
 
+float ToonBand(float lo, float hi, float x)
+{
+    return hi > lo ? smoothstep(lo, hi, x) : step(lo, x);
+}
+
 half3 TsukuyomiToonRamp(float value, float position, float smoothness, half shadowAttenuation)
 {
-    half normalLight = smoothstep(position - smoothness, position + smoothness, value);
+    half normalLight = ToonBand(position - smoothness, position + smoothness, value);
     return lerp(_ShadowColor.rgb, 1.0h, min(normalLight, shadowAttenuation));
 }
 
@@ -115,7 +120,7 @@ half3 ToonEnvironmentBRDFSpecularDFG(ToonBRDFData brdfData, half NoV, half fresn
 }
 
 half3 ToonGlobalIllumination(ToonBRDFData brdfData, half3 bakedGI, TsukuyomiBRDFOcclusionFactor aoFactor,
-    half3 normalWS, half3 viewDirectionWS, float3 positionWS, float2 screenUV)
+    half3 normalWS, half3 viewDirectionWS, float3 positionWS, float2 screenUV, half3 geometricNormalWS)
 {
     if (IsOnlyAOLightingFeatureEnabled())
     {
@@ -148,7 +153,7 @@ half3 ToonGlobalIllumination(ToonBRDFData brdfData, half3 bakedGI, TsukuyomiBRDF
 
     half NoV = saturate(dot(normalWS, viewDirectionWS));
     half fresnelTerm = Pow4(1.0h - NoV);
-    half horizon = saturate(1.0h + dot(reflectVector, normalWS));
+    half horizon = saturate(1.0h + dot(reflectVector, geometricNormalWS));
     indirectSpecular *= pow(horizon, _HorizonOcclusionPower);
     indirectSpecular *= ToonEnvironmentBRDFSpecularDFG(brdfData, NoV, fresnelTerm)
         * aoFactor.indirectSpecularOcclusion * _IndirectSpecularIntensity;
@@ -170,7 +175,10 @@ half3 TsukuyomiLightingToon(ToonBRDFData brdfData, ToonBRDFData brdfDataClearCoa
     half3 radiance = lightColor * distanceAttenuation;
     half3 diffuseTerm = brdfData.diffuse * lerp(NdotLRemap, diffuseOverride.rgb, diffuseOverride.a);
     half3 specularAttenuation = NdotLRemap;
-    half3 specularTerm = SpecularLightingToon(brdfData, normalWS, lightDirectionWS, viewDirectionWS);
+    half3 specularTerm = 0.0h;
+#if !defined(_SPECULARHIGHLIGHTS_OFF)
+    specularTerm = SpecularLightingToon(brdfData, normalWS, lightDirectionWS, viewDirectionWS);
+#endif
 
     half3 brdf = diffuseTerm * aoFactor.directAmbientOcclusion + specularTerm * specularAttenuation;
 
@@ -178,46 +186,46 @@ half3 TsukuyomiLightingToon(ToonBRDFData brdfData, ToonBRDFData brdfDataClearCoa
     half edgeMask = brdfData.ToonData.x;
     float3 halfDir = SafeNormalize(float3(lightDirectionWS) + float3(viewDirectionWS));
     float NdotH = dot(float3(normalWS), halfDir);
-    float nohRemap = smoothstep(_EdgeLightPosition - _EdgeLightSmoothness, _EdgeLightPosition + _EdgeLightSmoothness, NdotH * 0.5 + 0.5);
+    float nohRemap = ToonBand(_EdgeLightPosition - _EdgeLightSmoothness, _EdgeLightPosition + _EdgeLightSmoothness, NdotH * 0.5 + 0.5);
     half edgeTerm = nohRemap * edgeMask;
     brdf += edgeTerm * _EdgeLightColor.rgb * brdfData.ToonData.y;
 
-    //RIM
-    float3 originWS = TransformObjectToWorld(_RimOriginBias.xyz);
-    float3 sphereNormal = normalize(positionWS - originWS);
-
-    half NSdotL = saturate(dot(sphereNormal, lightDirectionWS));
-
-    // Evaluate the noisy width independently for each light.
-    float rimWidth = _RimWidth * NSdotL;
-    // Preserve nearby width and narrow distant rims without changing resolution scaling.
-    float cameraDistance = distance(GetCameraPositionWS(), positionWS);
-    float referenceDistance = max(_RimReferenceDistance, 0.0001);
-    float rimDistanceScale = referenceDistance / max(cameraDistance, referenceDistance);
-    rimWidth *= lerp(1.0, rimDistanceScale, _RimDistanceFade);
-    float3 normalVS = TransformWorldToViewDir(normalWS, true);
-    // Use screen-height-relative width; 1080 preserves the existing material scale.
-    float2 screenSize = GetScaledScreenParams().xy;
-    float2 rimOffsetUV = normalVS.xy * (rimWidth / 1080.0);
-    rimOffsetUV.x *= screenSize.y / screenSize.x;
-    float2 rimUV = normalizedScreenSpaceUV + rimOffsetUV;
-
-    float rawDepth = SampleSceneDepth(normalizedScreenSpaceUV);
-    float rimRawDepth = SampleSceneDepth(saturate(rimUV));
-    float eyeDepth = LinearEyeDepth(rawDepth, _ZBufferParams);
-    float rimEyeDepth = LinearEyeDepth(rimRawDepth, _ZBufferParams);
-
-    float depthRim = smoothstep(_RimPosition, _RimPosition + _RimSmoothness,
-        rimEyeDepth - eyeDepth);
-    depthRim *= all(rimUV >= 0.0) && all(rimUV <= 1.0) ? 1.0 : 0.0;
-    //(brdfData.ToonData.y * 2.0 - 1.0) * _RimNoiseStrength
-    half rimNoise = lerp(1, brdfData.ToonData.y * brdfData.ToonData.y, _RimNoiseStrength);
-    half3 depthRimColor = depthRim * NSdotL * _RimColor.rgb * rimNoise;
+    // A depth rim requires a prepass containing this surface. A placeholder
+    // depth or a previous camera's texture must not outline the background.
+    half3 depthRimColor = 0;
+    UNITY_BRANCH
+    if (_RimWidth > 0 && any(_RimColor.rgb) && all(_CameraDepthTexture_TexelSize.zw > 1.0))
+    {
+        float3 originWS = TransformObjectToWorld(_RimOriginBias.xyz);
+        float3 sphereNormal = SafeNormalize(positionWS - originWS);
+        half NSdotL = saturate(dot(sphereNormal, lightDirectionWS));
+        float referenceDistance = max(_RimReferenceDistance, 0.0001);
+        float rimDistanceScale = referenceDistance / max(distance(GetCameraPositionWS(), positionWS), referenceDistance);
+        float rimWidth = _RimWidth * NSdotL * lerp(1.0, rimDistanceScale, _RimDistanceFade);
+        float2 screenSize = GetScaledScreenParams().xy;
+        float2 rimOffsetUV = TransformWorldToViewDir(normalWS, true).xy * (rimWidth / 1080.0);
+        rimOffsetUV.x *= screenSize.y / screenSize.x;
+        float2 rimUV = normalizedScreenSpaceUV + rimOffsetUV;
+        UNITY_BRANCH
+        if (NSdotL > 0 && all(rimUV >= 0.0) && all(rimUV <= 1.0))
+        {
+            float raw = SampleSceneDepth(normalizedScreenSpaceUV);
+            float z = IsPerspectiveProjection() ? LinearEyeDepth(raw, _ZBufferParams) : LinearDepthToEyeDepth(raw);
+            float surfaceDepth = -TransformWorldToView(positionWS).z;
+            if (abs(z - surfaceDepth) <= max(0.002, surfaceDepth * 0.002))
+            {
+                float rimRaw = SampleSceneDepth(rimUV);
+                float rimZ = IsPerspectiveProjection() ? LinearEyeDepth(rimRaw, _ZBufferParams) : LinearDepthToEyeDepth(rimRaw);
+                float rim = ToonBand(_RimPosition, _RimPosition + _RimSmoothness, rimZ - z);
+                half noise = lerp(1.0h, brdfData.ToonData.y * brdfData.ToonData.y, _RimNoiseStrength);
+                depthRimColor = rim * NSdotL * _RimColor.rgb * noise;
+            }
+        }
+    }
 
     half NdotV = saturate(dot(normalWS, viewDirectionWS));
-    half fresnelMask = smoothstep(_FresnelPosition, _FresnelPosition + _FresnelSmoothness, 1 - NdotV);
+    half fresnelMask = ToonBand(_FresnelPosition, _FresnelPosition + _FresnelSmoothness, 1 - NdotV);
     brdf += depthRimColor + fresnelMask * _FresnelColor.rgb;
-    return brdf;
     return brdf * radiance;
 }
 
@@ -231,7 +239,7 @@ half3 TsukuyomiLightingToon(ToonBRDFData brdfData, ToonBRDFData brdfDataClearCoa
         surfaceData.clearCoatMask, aoFactor, diffuseOverride);
 }
 
-URP_LIGHT_ACCUM4 TsukuyomiFragmentToon(InputData inputData, ToonSurfaceData surfaceData)
+URP_LIGHT_ACCUM4 TsukuyomiFragmentToon(InputData inputData, ToonSurfaceData surfaceData, half3 geometricNormalWS)
 {
     // Filter highlights smaller than a pixel before building the BRDF so the
     // toon mask and GGX amplitude use the same antialiased roughness.
@@ -276,7 +284,7 @@ URP_LIGHT_ACCUM4 TsukuyomiFragmentToon(InputData inputData, ToonSurfaceData surf
     TsukuyomiLightingData lightingData = (TsukuyomiLightingData)0;
     lightingData.emissionColor = surfaceData.emission;
     lightingData.giColor = ToonGlobalIllumination(brdfData, inputData.bakedGI, brdfOcclusionFactor,
-        inputData.normalWS, inputData.viewDirectionWS, inputData.positionWS, inputData.normalizedScreenSpaceUV);
+        inputData.normalWS, inputData.viewDirectionWS, inputData.positionWS, inputData.normalizedScreenSpaceUV, geometricNormalWS);
 
 #ifdef _LIGHT_LAYERS
     if (IsMatchingLightLayer(mainLight.layerMask, meshRenderingLayers))
@@ -325,6 +333,18 @@ URP_LIGHT_ACCUM4 TsukuyomiFragmentToon(InputData inputData, ToonSurfaceData surf
     //lightingData.mainLightColor = 0;
     return TsukuyomiCalculateFinalColor(lightingData, surfaceData.alpha);
 #endif
+}
+
+// Keep the existing entry points for external Toon includes.
+URP_LIGHT_ACCUM4 TsukuyomiFragmentToon(InputData inputData, ToonSurfaceData surfaceData)
+{
+    return TsukuyomiFragmentToon(inputData, surfaceData, inputData.normalWS);
+}
+
+half3 ToonGlobalIllumination(ToonBRDFData brdfData, half3 bakedGI, TsukuyomiBRDFOcclusionFactor aoFactor,
+    half3 normalWS, half3 viewDirectionWS, float3 positionWS, float2 screenUV)
+{
+    return ToonGlobalIllumination(brdfData, bakedGI, aoFactor, normalWS, viewDirectionWS, positionWS, screenUV, normalWS);
 }
 
 #endif

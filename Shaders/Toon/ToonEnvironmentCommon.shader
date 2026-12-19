@@ -152,6 +152,7 @@ Shader "TsukuyomiRP/Toon/EnvironmentCommon"
             #pragma shader_feature_local_fragment _ _ALPHAPREMULTIPLY_ON _ALPHAMODULATE_ON
             #pragma shader_feature_local_fragment _EMISSION
             #pragma multi_compile_local_fragment _ SPECULAR_REMAP
+            #pragma shader_feature_local_fragment _SPECULARHIGHLIGHTS_OFF
             #pragma shader_feature_local_fragment _ENVIRONMENTREFLECTIONS_OFF
             #pragma shader_feature_local_fragment _DISNEY_DIFFUSE_BURLEY
 
@@ -325,6 +326,7 @@ Shader "TsukuyomiRP/Toon/EnvironmentCommon"
         {
             Name "MotionVectors"
             Tags { "LightMode" = "MotionVectors" }
+            Cull[_Cull]
             ColorMask RG
 
             HLSLPROGRAM
@@ -339,5 +341,5 @@ Shader "TsukuyomiRP/Toon/EnvironmentCommon"
     }
 
     FallBack "Hidden/Universal Render Pipeline/FallbackError"
-    //CustomEditor "Tsukuyomi.Rendering.Editor.ShaderGUI.TsukuyomiPBRShaderGUI"
+    CustomEditor "Tsukuyomi.Rendering.Editor.ShaderGUI.TsukuyomiStylizedShaderGUI"
 }

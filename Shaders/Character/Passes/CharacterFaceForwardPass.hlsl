@@ -86,12 +86,25 @@ void TsukuyomiFaceInitializeGI(TsukuyomiFaceVaryings input, TsukuyomiFaceFrame f
     data.bakedGI = SampleSH(frame.giNormalWS);
 #endif
 #if defined(_TSUKUYOMI_SCREEN_SPACE_GLOBAL_ILLUMINATION) && !defined(LIGHTMAP_ON) && !defined(DYNAMICLIGHTMAP_ON)
-    if (!false) data.bakedGI = SampleTsukuyomiScreenSpaceGlobalIllumination(data.normalizedScreenSpaceUV);
+    data.bakedGI = SampleTsukuyomiScreenSpaceGlobalIllumination(data.normalizedScreenSpaceUV);
 #endif
 }
 
-half4 TsukuyomiFaceForwardFragment(TsukuyomiFaceVaryings input,
-    FRONT_FACE_TYPE facing : FRONT_FACE_SEMANTIC) : SV_Target0
+bool TsukuyomiFaceMatchesLayer(Light light)
+{
+#if defined(_LIGHT_LAYERS)
+    return IsMatchingLightLayer(light.layerMask, GetMeshRenderingLayer());
+#else
+    return true;
+#endif
+}
+
+void TsukuyomiFaceForwardFragment(TsukuyomiFaceVaryings input,
+    FRONT_FACE_TYPE facing : FRONT_FACE_SEMANTIC, out half4 outColor : SV_Target0
+#ifdef _WRITE_RENDERING_LAYERS
+    , out uint outRenderingLayers : SV_Target1
+#endif
+)
 {
     UNITY_SETUP_INSTANCE_ID(input);
     UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
@@ -119,6 +132,13 @@ half4 TsukuyomiFaceForwardFragment(TsukuyomiFaceVaryings input,
         surface.mask, TsukuyomiFaceCameraForwardWS());
     TsukuyomiFaceInitializeGI(input, frame, inputData);
     Light mainLight = GetMainLight(inputData.shadowCoord, input.positionWS, inputData.shadowMask);
+    // Preserve the head-local SDF frame for additional lights, but exclude
+    // both the main BRDF and its contribution to the highlight texture.
+    if (!TsukuyomiFaceMatchesLayer(mainLight))
+    {
+        mainLight.color = 0;
+        mainLight.shadowAttenuation = 1;
+    }
     TsukuyomiFaceMainResponse main = TsukuyomiFaceMainLight(surface, frame, input.uv,
         normalWS, inputData.viewDirectionWS, mainLight);
     float3 additional = 0.0.xxx;
@@ -129,17 +149,22 @@ half4 TsukuyomiFaceForwardFragment(TsukuyomiFaceVaryings input,
     {
         CLUSTER_LIGHT_LOOP_SUBTRACTIVE_LIGHT_CHECK
         Light light = GetAdditionalLight(lightIndex, input.positionWS, inputData.shadowMask);
-        additional += TsukuyomiFaceAdditionalLight(surface, main, normalWS, inputData.viewDirectionWS, light);
+        if (TsukuyomiFaceMatchesLayer(light))
+            additional += TsukuyomiFaceAdditionalLight(surface, main, normalWS, inputData.viewDirectionWS, light);
     }
 #endif
     LIGHT_LOOP_BEGIN(pixelLightCount)
         Light light = GetAdditionalLight(lightIndex, input.positionWS, inputData.shadowMask);
-        additional += TsukuyomiFaceAdditionalLight(surface, main, normalWS, inputData.viewDirectionWS, light);
+        if (TsukuyomiFaceMatchesLayer(light))
+            additional += TsukuyomiFaceAdditionalLight(surface, main, normalWS, inputData.viewDirectionWS, light);
     LIGHT_LOOP_END
 #endif
     float3 color = TsukuyomiFaceCompose(surface, main, additional, inputData.bakedGI,
         mainLight.color * mainLight.distanceAttenuation);
-    return half4(TsukuyomiFoggedColor(color, inputData.fogCoord), 1.0);
+    outColor = half4(TsukuyomiFoggedColor(color, inputData.fogCoord), 1.0);
+#ifdef _WRITE_RENDERING_LAYERS
+    outRenderingLayers = EncodeMeshRenderingLayer();
+#endif
 }
 
 #endif

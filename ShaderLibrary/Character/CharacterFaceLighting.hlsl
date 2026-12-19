@@ -10,13 +10,14 @@ static const float TSUKUYOMI_FACE_EPSILON = 6.103515625e-05;
 float3 TsukuyomiFaceNormalize(float3 value, float3 fallback)
 {
     float lengthSquared = dot(value, value);
-    return lengthSquared > 1e-8 && all(isfinite(value))
+    return lengthSquared > 1e-8 && isfinite(lengthSquared) && all(isfinite(value))
         ? value * rsqrt(lengthSquared) : fallback;
 }
 
 float3 TsukuyomiFaceFlatten(float3 value)
 {
-    return normalize(float3(value.x, TSUKUYOMI_FACE_EPSILON, value.z));
+    float3 flat = float3(value.x, TSUKUYOMI_FACE_EPSILON, value.z);
+    return TsukuyomiFaceNormalize(flat, float3(0, 1, 0));
 }
 
 struct TsukuyomiFaceFrame
@@ -44,8 +45,13 @@ void TsukuyomiFaceGetAnchor(out float3x3 headToWorld, out float3 positionWS)
         && all(isfinite(_AnchorTRS[0])) && all(isfinite(_AnchorTRS[1]))
         && all(isfinite(_AnchorTRS[2])))
     {
-        objectToWorld = transpose(float3x3(cross(b, c), cross(c, a), cross(a, b))) / determinant;
-        positionWS = -mul(objectToWorld, float3(_AnchorTRS[0].w, _AnchorTRS[1].w, _AnchorTRS[2].w));
+        float3x3 inverseAnchor = transpose(float3x3(cross(b, c), cross(c, a), cross(a, b))) / determinant;
+        float3 origin = -mul(inverseAnchor, float3(_AnchorTRS[0].w, _AnchorTRS[1].w, _AnchorTRS[2].w));
+        if (all(isfinite(origin)))
+        {
+            objectToWorld = inverseAnchor;
+            positionWS = origin;
+        }
     }
     float3 right = TsukuyomiFaceNormalize(mul(objectToWorld, float3(1, 0, 0)), float3(1, 0, 0));
     float3 up = TsukuyomiFaceNormalize(mul(objectToWorld, float3(0, 1, 0)), float3(0, 1, 0));

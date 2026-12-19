@@ -29,6 +29,7 @@ half _AlphaClipThreshold;
 half _DiffuseOffset; // URP adapter for the source's global diffuse bias.
 half _Fsr3ReactiveScale;
 half _Fsr3CompositionScale;
+float4 _EmotionMap_TexelSize;
 UNITY_TEXTURE_STREAMING_DEBUG_VARS;
 CBUFFER_END
 
@@ -83,8 +84,13 @@ TsukuyomiFaceSurface TsukuyomiFaceSampleSurface(float2 uv)
     surface.albedo = baseSample.rgb * _BaseColor.rgb;
 #if defined(_EMOTION_MAP)
     // Skin b131 L424-L430. The expression replaces the already tinted base.
-    float2 tile = float2(fmod(_EmotionIndex, 2.0), floor(_EmotionIndex * 0.5)) * 0.5;
-    float4 emotion = SAMPLE_TEXTURE2D(_EmotionMap, sampler_LinearRepeat, tile + uv * 0.5);
+    float index = clamp(round(_EmotionIndex), 0.0, 3.0);
+    float2 tile = float2(fmod(index, 2.0), floor(index * 0.5)) * 0.5;
+    // Keep bilinear taps inside the selected expression, including the outer
+    // edge of the face UV island. The atlas can be non-square.
+    float2 inset = min(0.25.xx, 0.5 * abs(_EmotionMap_TexelSize.xy));
+    float2 tileUV = clamp(uv * 0.5, inset, 0.5 - inset);
+    float4 emotion = SAMPLE_TEXTURE2D_LOD(_EmotionMap, sampler_LinearRepeat, tile + tileUV, 0);
     surface.albedo = lerp(surface.albedo, emotion.rgb, emotion.a * _EmotionBlend);
 #endif
     surface.shadowAlbedo = TsukuyomiFaceSaturateColor(

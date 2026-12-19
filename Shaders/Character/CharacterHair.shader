@@ -94,6 +94,9 @@ Shader "TsukuyomiRP/Lit/Character/CharacterHair"
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _ADDITIONAL_LIGHTS
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
+            #pragma multi_compile _ _LIGHT_LAYERS
+            #pragma instancing_options renderinglayer
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RenderingLayers.hlsl"
             #pragma multi_compile _ EVALUATE_SH_MIXED EVALUATE_SH_VERTEX
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/ProbeVolumeVariants.hlsl"
             #pragma multi_compile_fragment _ _SCREEN_SPACE_IRRADIANCE
@@ -101,6 +104,9 @@ Shader "TsukuyomiRP/Lit/Character/CharacterHair"
             #pragma multi_compile_fragment _ _TSUKUYOMI_SCREEN_SPACE_GLOBAL_ILLUMINATION
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma shader_feature_local_fragment _ DITHER
+            #pragma multi_compile_fragment _ _LIGHT_COOKIES
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Fog.hlsl"
             #pragma multi_compile_instancing
             #include "Packages/tsukuyomi.render-pipelines.universal/Shaders/Character/Passes/CharacterHairForwardPass.hlsl"
             ENDHLSL
@@ -121,7 +127,7 @@ Shader "TsukuyomiRP/Lit/Character/CharacterHair"
             #pragma vertex TsukuyomiFsr3MaskVertex
             #pragma fragment TsukuyomiFsr3MaskFragment
             #pragma multi_compile_instancing
-            #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Material/TsukuyomiPBRInput.hlsl"
+            #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Material/CharacterHairInput.hlsl"
             #include "Packages/tsukuyomi.render-pipelines.universal/Shaders/Lit/Passes/TsukuyomiFsr3MaskPass.hlsl"
             ENDHLSL
         }
@@ -141,7 +147,7 @@ Shader "TsukuyomiRP/Lit/Character/CharacterHair"
             #pragma fragment ShadowPassFragment
             #pragma multi_compile_instancing
             #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
-            #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Material/TsukuyomiPBRInput.hlsl"
+            #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Material/CharacterHairInput.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/Shaders/ShadowCasterPass.hlsl"
             ENDHLSL
         }
@@ -159,7 +165,7 @@ Shader "TsukuyomiRP/Lit/Character/CharacterHair"
             #pragma vertex DepthOnlyVertex
             #pragma fragment DepthOnlyFragment
             #pragma multi_compile_instancing
-            #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Material/TsukuyomiPBRInput.hlsl"
+            #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Material/CharacterHairInput.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/Shaders/DepthOnlyPass.hlsl"
             ENDHLSL
         }
@@ -172,13 +178,14 @@ Shader "TsukuyomiRP/Lit/Character/CharacterHair"
             Cull[_Cull]
 
             HLSLPROGRAM
-            #pragma target 2.0
-            #pragma vertex TsukuyomiPBRDepthNormalsVertex
-            #pragma fragment TsukuyomiPBRDepthNormalsFragment
-            #pragma shader_feature_local _NORMALMAP
+            #pragma target 3.5
+            #pragma vertex HairDepthVertex
+            #pragma fragment HairDepthFragment
             #pragma multi_compile_fragment _ _GBUFFER_NORMALS_OCT
+            #pragma instancing_options renderinglayer
             #pragma multi_compile_instancing
-            #include "Packages/tsukuyomi.render-pipelines.universal/Shaders/Lit/Passes/TsukuyomiPBRDepthNormalsPass.hlsl"
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RenderingLayers.hlsl"
+            #include "Packages/tsukuyomi.render-pipelines.universal/Shaders/Character/Passes/CharacterHairDepthNormalsPass.hlsl"
             ENDHLSL
         }
 
@@ -191,8 +198,16 @@ Shader "TsukuyomiRP/Lit/Character/CharacterHair"
             HLSLPROGRAM
             #pragma target 2.0
             #pragma vertex UniversalVertexMeta
-            #pragma fragment TsukuyomiPBRUniversalFragmentMeta
-            #include "Packages/tsukuyomi.render-pipelines.universal/Shaders/Lit/Passes/TsukuyomiPBRMetaPass.hlsl"
+            #pragma fragment HairMetaFragment
+            #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Material/CharacterHairInput.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/UniversalMetaPass.hlsl"
+            half4 HairMetaFragment(Varyings input) : SV_Target
+            {
+                MetaInput meta = (MetaInput)0;
+                meta.Albedo = CharacterHairAlbedo(SampleBaseMap(input.uv));
+                meta.Emission = CharacterHairEmission(input.uv);
+                return UniversalFragmentMeta(input, meta);
+            }
             ENDHLSL
         }
 
@@ -200,12 +215,13 @@ Shader "TsukuyomiRP/Lit/Character/CharacterHair"
         {
             Name "MotionVectors"
             Tags { "LightMode" = "MotionVectors" }
+            Cull[_Cull]
             ColorMask RG
 
             HLSLPROGRAM
             #pragma target 3.5
             #pragma shader_feature_local_vertex _ADD_PRECOMPUTED_VELOCITY
-            #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Material/TsukuyomiPBRInput.hlsl"
+            #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Material/CharacterHairInput.hlsl"
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/Shaders/Utils/ObjectMotionVectors.hlsl"
             ENDHLSL
         }

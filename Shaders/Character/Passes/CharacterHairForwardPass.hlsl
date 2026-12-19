@@ -20,6 +20,7 @@ struct CharacterHairVaryings
     float3 positionWS : TEXCOORD1;
     half3 normalWS : TEXCOORD2;
     half4 tangentWS : TEXCOORD3;
+    half fogFactor : TEXCOORD4;
 
 #if defined(REQUIRES_VERTEX_SHADOW_COORD_INTERPOLATOR)
     float4 shadowCoord : TEXCOORD6;
@@ -57,9 +58,13 @@ void CharacterHairInitializeInputData(
 
     characterInputData.specNormalWS = TransformTangentToWorld(surfaceData.specNormalTS, tangentToWorld);
     characterInputData.specNormalWS = NormalizeNormalPerPixel(characterInputData.specNormalWS);
-    //characterInputData.specNormalWS = NormalizeNormalPerPixel(characterInputData.inputData.normalWS) * facing;
     characterInputData.inputData.viewDirectionWS = viewDirWS;
-    characterInputData.inputData.shadowCoord = TransformWorldToShadowCoord(characterInputData.inputData.positionWS);
+    characterInputData.inputData.fogCoord = InitializeInputDataFog(float4(input.positionWS, 1), input.fogFactor);
+#if defined(REQUIRES_VERTEX_SHADOW_COORD_INTERPOLATOR)
+    characterInputData.inputData.shadowCoord = input.shadowCoord;
+#elif defined(MAIN_LIGHT_CALCULATE_SHADOWS)
+    characterInputData.inputData.shadowCoord = TransformWorldToShadowCoord(input.positionWS);
+#endif
 
     characterInputData.inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(input.positionCS);
 }
@@ -72,7 +77,7 @@ void CharacterHairInitializeGIData(CharacterHairVaryings input, inout InputData 
         float2(0,0), float2(0,0), input.vertexSH,
         TSUKUYOMI_GI_OCCLUSION(input), false);
 #if defined(_TSUKUYOMI_SCREEN_SPACE_GLOBAL_ILLUMINATION) && !defined(LIGHTMAP_ON) && !defined(DYNAMICLIGHTMAP_ON)
-    if (!false) inputData.bakedGI = SampleTsukuyomiScreenSpaceGlobalIllumination(inputData.normalizedScreenSpaceUV);
+    inputData.bakedGI = SampleTsukuyomiScreenSpaceGlobalIllumination(inputData.normalizedScreenSpaceUV);
 #endif
 }
 
@@ -109,6 +114,9 @@ CharacterHairVaryings CharacterHairForwardVertex(CharacterHairAttributes input)
         GetWorldSpaceNormalizeViewDir(vertexInput.positionWS));
 #endif
 
+#if !defined(_FOG_FRAGMENT)
+    output.fogFactor = ComputeFogFactor(vertexInput.positionCS.z);
+#endif
     output.positionCS = vertexInput.positionCS;
     return output;
 }
@@ -138,12 +146,19 @@ half3 CharacterHairLighting(
     float3 strandReference = lerp(specNormalPerpendicular, tangentWS, hairSurfaceData.metallicGloss.r);
     float3 strandAxisWS = cross(hairInputData.specNormalWS, strandReference) *
         lerp(1.0, tangentSign, hairSurfaceData.metallicGloss.r);
+    if (dot(strandAxisWS, strandAxisWS) < 1.0e-8)
+    {
+        float3 axis = abs(hairInputData.specNormalWS.y) < 0.99 ? float3(0, 1, 0) : float3(1, 0, 0);
+        strandAxisWS = cross(hairInputData.specNormalWS, axis);
+    }
     strandAxisWS = SafeNormalize(strandAxisWS);
 
     float3 halfVector = SafeNormalize(light.direction + viewDirWS);
-    half attenuation = light.distanceAttenuation * light.shadowAttenuation;
+    // Distance (including the spot cone) scales both bands, including the
+    // tinted shadow. Only visibility selects the artistic shadow band.
+    half3 radiance = light.color * light.distanceAttenuation;
     half normalDotLight = saturate(dot(normalWS, light.direction));
-    half shadowFactor = saturate(attenuation * hairSurfaceData.metallicGloss.b);
+    half shadowFactor = saturate(light.shadowAttenuation * hairSurfaceData.metallicGloss.b);
 
     float diffuseCoord = saturate(dot(normalWS, light.direction) * 0.5 + 0.5 + _DiffuseOffset);
     half4 diffuseRamp = SAMPLE_TEXTURE2D_LOD(
@@ -157,12 +172,12 @@ half3 CharacterHairLighting(
     half3 shadowAlbedo = lerp(shadowLuminance.xxx, shadowAlbedo0, _ShadowColorSaturation);
     half3 litAlbedo = hairSurfaceData.surface.albedo * diffuseRamp.rgb;
     half3 diffuse = lerp(shadowAlbedo, litAlbedo, saturate(shadowFactor * diffuseRamp.a));
-    diffuse *= light.color * normalDotLight;
+    diffuse *= radiance * normalDotLight;
 
     float3 specNormalOS = TransformWorldToObjectDir(hairInputData.specNormalWS, true);
     float3 viewDirOS = TransformWorldToObjectDir(hairInputData.inputData.viewDirectionWS, true);
     float anisotropyEdgeFade = pow(
-        saturate(dot(normalize(specNormalOS.xz), normalize(viewDirOS.xz))),
+        saturate(dot(specNormalOS.xz, viewDirOS.xz) * rsqrt(max(1e-10, dot(specNormalOS.xz, specNormalOS.xz) * dot(viewDirOS.xz, viewDirOS.xz)))),
         _AnisotropyEdgeFade);
 
     float3 shiftedT1 = SafeNormalize(
@@ -187,25 +202,15 @@ half3 CharacterHairLighting(
                 anisotropyEdgeFade * anisotropyEdgeFade),
         0.0);
 
-    // specRamp = SAMPLE_TEXTURE2D_LOD(
-    // _SpecRampMap,
-    // sampler_SpecRampMap,
-    // float2(
-    //     saturate(lobe1 * hairSurfaceData.metallicGloss.g),1.0),
-    // 0.0);
-
     half3 primarySpecularResponse = lobe1 * specRamp.rgb * anisotropyEdgeFade;
     half primaryMask = max(max(primarySpecularResponse.r, primarySpecularResponse.g), primarySpecularResponse.b);
     half3 secondarySpecular = lobe2 * anisotropyEdgeFade * _AnisotropyColor2.rgb * hairSurfaceData.metallicGloss.a;
     secondarySpecular = lerp(secondarySpecular, half3(0.0, 0.0, 0.0), primaryMask.xxx);
     half3 specular = primarySpecularResponse * _AnisotropyIntensity * 5.0h * _SpecularScale * hairSurfaceData.metallicGloss.g;
     specular += secondarySpecular;
-    specular *= shadowFactor * light.color;
-    // half3 specular = lobe1 * specRamp.rgb * _AnisotropyIntensity * 5.0h * _SpecularScale;
-    // specular += lobe2 * _AnisotropyColor2.rgb * hairSurfaceData.metallicGloss.a;
-    // specular *= anisotropyEdgeFade * hairSurfaceData.metallicGloss.g * shadowFactor * light.color;
+    specular *= shadowFactor * radiance;
 
-    if (applySpecularLine)
+    if (applySpecularLine && _LineIntensity > 0.0h)
     {
         float3 lineTangent = SafeNormalize(
             strandAxisWS + hairInputData.specNormalWS * (2.0 * _LineValue - 1.0));
@@ -239,11 +244,15 @@ half3 CharacterHairLighting(
             lerp(_LineSaturation, 1.0h, lineFactor));
     }
 
-    //return specular;
     return diffuse + specular;
 }
 
-half4 CharacterHairForwardFragment(CharacterHairVaryings input, half facing : VFACE) : SV_Target0
+void CharacterHairForwardFragment(CharacterHairVaryings input, FRONT_FACE_TYPE face : FRONT_FACE_SEMANTIC,
+    out half4 outColor : SV_Target0
+#ifdef _WRITE_RENDERING_LAYERS
+    , out uint outRenderingLayers : SV_Target1
+#endif
+)
 {
     UNITY_SETUP_INSTANCE_ID(input);
     UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
@@ -252,12 +261,18 @@ half4 CharacterHairForwardFragment(CharacterHairVaryings input, half facing : VF
     InitializeCharacterHairSurfaceData(input.uv, hairData);
 
     CharacterHairInputData characterInputData;
-    CharacterHairInitializeInputData(input, hairData, facing, characterInputData);
+    CharacterHairInitializeInputData(input, hairData, IS_FRONT_VFACE(face, 1.0h, -1.0h), characterInputData);
     CharacterHairInitializeGIData(input, characterInputData.inputData);
 
     InputData inputData = characterInputData.inputData;
-    Light mainLight = GetMainLight(inputData.shadowCoord);
-    half3 color = CharacterHairLighting(hairData, characterInputData, input, mainLight, true);
+    half4 shadowMask = CalculateShadowMask(inputData);
+    uint layers = GetMeshRenderingLayer();
+    Light mainLight = TsukuyomiMainLight(inputData, shadowMask);
+    URP_LIGHT_ACCUM3 color = 0;
+#if defined(_LIGHT_LAYERS)
+    if (IsMatchingLightLayer(mainLight.layerMask, layers))
+#endif
+        color = CharacterHairLighting(hairData, characterInputData, input, mainLight, true);
 
 #ifdef _ADDITIONAL_LIGHTS
     uint pixelLightCount = GetAdditionalLightsCount();
@@ -267,21 +282,30 @@ half4 CharacterHairForwardFragment(CharacterHairVaryings input, half facing : VF
     {
         CLUSTER_LIGHT_LOOP_SUBTRACTIVE_LIGHT_CHECK
 
-        Light light = GetAdditionalLight(lightIndex, inputData.positionWS);
-        color += CharacterHairLighting(hairData, characterInputData, input, light, false);
+        Light light = TsukuyomiAdditionalLight(lightIndex, inputData.positionWS, shadowMask);
+#if defined(_LIGHT_LAYERS)
+        if (IsMatchingLightLayer(light.layerMask, layers))
+#endif
+            color += CharacterHairLighting(hairData, characterInputData, input, light, false);
     }
 #endif
 
     LIGHT_LOOP_BEGIN(pixelLightCount)
-        Light light = GetAdditionalLight(lightIndex, inputData.positionWS);
-        color += CharacterHairLighting(hairData, characterInputData, input, light, false);
+        Light light = TsukuyomiAdditionalLight(lightIndex, inputData.positionWS, shadowMask);
+#if defined(_LIGHT_LAYERS)
+        if (IsMatchingLightLayer(light.layerMask, layers))
+#endif
+            color += CharacterHairLighting(hairData, characterInputData, input, light, false);
     LIGHT_LOOP_END
 #endif
 
     color += hairData.surface.albedo * characterInputData.inputData.bakedGI * hairData.surface.occlusion;
     color += hairData.surface.emission;
 
-    return half4(TsukuyomiCameraColor(color), 1.0h);
+    outColor = half4(TsukuyomiFoggedColor(color, inputData.fogCoord), 1.0h);
+#ifdef _WRITE_RENDERING_LAYERS
+    outRenderingLayers = EncodeMeshRenderingLayer();
+#endif
 }
 
 #endif

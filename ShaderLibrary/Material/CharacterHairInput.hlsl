@@ -34,6 +34,9 @@ half _LineRange;
 half _LineIntensity;
 half _LineSaturation;
 half _UseLineMap;
+half _Cutoff;
+half _Fsr3ReactiveScale;
+half _Fsr3CompositionScale;
 
 UNITY_TEXTURE_STREAMING_DEBUG_VARS;
 CBUFFER_END
@@ -50,6 +53,24 @@ TEXTURE2D(_DiffuseRampMap);
 SAMPLER(sampler_DiffuseRampMap);
 TEXTURE2D(_SpecRampMap);
 SAMPLER(sampler_SpecRampMap);
+
+half3 CharacterHairAlbedo(half4 baseSample)
+{
+    half4 tinted = baseSample * _BaseColor;
+    return tinted.rgb * lerp(_HairAddTintColor.rgb, _HairBaseTintColor.rgb, tinted.a);
+}
+
+half3 CharacterHairEmission(float2 uv)
+{
+    return SAMPLE_TEXTURE2D(_EmissionMap, sampler_EmissionMap, uv).rgb * _EmissionColor.rgb * _EmissionBrightness;
+}
+
+float3 CharacterHairNormal(float2 packed, float strength)
+{
+    float2 xy = packed * 2.0 - 1.0;
+    float3 normal = float3(xy * strength, sqrt(saturate(1.0 - dot(xy, xy))));
+    return dot(normal, normal) > 1e-8 ? normal : float3(0, 0, 1);
+}
 
 struct CharacterHairSurfaceData
 {
@@ -74,33 +95,25 @@ void InitializeCharacterHairSurfaceData(float2 uv, out CharacterHairSurfaceData 
         _StrokeMap,
         sampler_StrokeMap,
         uv * _StrokeMap_ST.xy + _StrokeMap_ST.zw).r;
-    half lineSample = SAMPLE_TEXTURE2D(
-        _LineMap,
-        sampler_LineMap,
-        uv * _LineMap_ST.xy + _LineMap_ST.zw).r;
+    half lineSample = 0.0h;
+    UNITY_BRANCH
+    if (_UseLineMap > 0.0h && _LineIntensity > 0.0h)
+        lineSample = SAMPLE_TEXTURE2D(_LineMap, sampler_LineMap, uv * _LineMap_ST.xy + _LineMap_ST.zw).r;
 
     float4 splitNormal = SAMPLE_TEXTURE2D(_SplitNormalMap, sampler_SplitNormalMap, uv);
-    float2 diffuseNormalXY = splitNormal.xy * 2.0 - 1.0;
-    float diffuseNormalZ = sqrt(1.0 - saturate(dot(diffuseNormalXY, diffuseNormalXY)));
-    float3 diffuseNormalTS = float3(diffuseNormalXY * _BumpScale, diffuseNormalZ);
-
-    float2 specularNormalXY = splitNormal.zw * 2.0 - 1.0;
-    float specularNormalZ = sqrt(1.0 - saturate(dot(specularNormalXY, specularNormalXY)));
-    float3 specularNormalTS = float3(specularNormalXY * _SpecBumpScale, specularNormalZ);
-
-    outData.specNormalTS = specularNormalTS;
+    outData.specNormalTS = CharacterHairNormal(splitNormal.zw, _SpecBumpScale);
     outData.metallicGloss = metallicGloss;
     outData.strokeOffset = (stroke * 2.0h - 1.0h) * _StrokeScale;
     outData.lineMapMask = 1.0h - lineSample;
     outData.surface = (SurfaceData)0;
     outData.surface.alpha = albedoAlpha.a * _BaseColor.a;
-    outData.surface.albedo = albedoAlpha.rgb * _BaseColor.rgb * lerp(_HairAddTintColor.rgb, _HairBaseTintColor.rgb, outData.surface.alpha);
+    outData.surface.albedo = CharacterHairAlbedo(albedoAlpha);
     outData.surface.metallic = saturate(metallicGloss.r);
     outData.surface.specular = half3(0.0h, 0.0h, 0.0h);
     outData.surface.smoothness = saturate(metallicGloss.a);
-    outData.surface.normalTS = diffuseNormalTS;
+    outData.surface.normalTS = CharacterHairNormal(splitNormal.xy, _BumpScale);
     outData.surface.occlusion = lerp(1.0h, metallicGloss.b, _OcclusionStrength);
-    outData.surface.emission = SAMPLE_TEXTURE2D(_EmissionMap, sampler_EmissionMap, uv).rgb * _EmissionColor.rgb * _EmissionBrightness;
+    outData.surface.emission = CharacterHairEmission(uv);
     outData.surface.clearCoatMask = 0.0h;
     outData.surface.clearCoatSmoothness = 0.0h;
 }

@@ -51,6 +51,7 @@ namespace Tsukuyomi.Rendering
         private float _radius;
         private float _highlightLimit;
         private Material _prefilterMaterial;
+        private Shader _blurShader;
         private int _prefilterPass;
         private int _downsamplePass;
         private int _upsamplePass;
@@ -58,6 +59,9 @@ namespace Tsukuyomi.Rendering
 
         internal bool ResolvePasses(Material material)
         {
+            if (_blurShader == material.shader)
+                return _downsamplePass >= 0 && _upsamplePass >= 0;
+            _blurShader = material.shader;
             _downsamplePass = material.FindPass("Diffusion Downsample");
             _upsamplePass = material.FindPass("Diffusion Upsample");
             return _downsamplePass >= 0 && _upsamplePass >= 0;
@@ -65,21 +69,25 @@ namespace Tsukuyomi.Rendering
 
         internal bool ResolvePrefilter(Material material)
         {
+            if (material == null) return false;
+            if (_prefilterMaterial == material) return _prefilterPass >= 0;
             _prefilterMaterial = material;
             _prefilterPass = material.FindPass("Diffusion Prefilter");
             return _prefilterPass >= 0;
         }
+
+        public override PostBlendKind Kind => PostBlendKind.Diffusion;
 
         public override bool Configure(PostProcessPassDefinition profile, VolumeStack volumeStack,
             TsukuyomiRenderPipelineResources resources)
         {
             var defaults = (DiffusionPass)profile;
             var volume = volumeStack?.GetComponent<TsukuyomiDiffusionVolume>();
-            bool enabled = volume?.enable.overrideState != true || volume.enable.value;
-            _radius = Mathf.Clamp(volume?.radius.overrideState == true ? volume.radius.value : defaults.Radius, 0f, 4f);
-            _intensity = Mathf.Clamp01(volume?.intensity.overrideState == true ? volume.intensity.value : defaults.Intensity);
-            _highlightLimit = Mathf.Max(DiffusionPass.MinHighlightLimit,
-                volume?.highlightLimit.overrideState == true ? volume.highlightLimit.value : defaults.HighlightLimit);
+            bool enabled = PostParameters.Value(volume?.enable, true);
+            _radius = PostParameters.Range(volume?.radius, defaults.Radius, 0f, 4f, 0f);
+            _intensity = PostParameters.Range(volume?.intensity, defaults.Intensity, 0f, 1f, 0f);
+            _highlightLimit = PostParameters.Range(volume?.highlightLimit, defaults.HighlightLimit,
+                DiffusionPass.MinHighlightLimit, float.MaxValue, 1f);
             // The two reductions have a minimum footprint. Fade that footprint continuously at small radii.
             _intensity *= Mathf.Min(1f, _radius);
             return defaults.Enabled && enabled && _intensity > 0f;
@@ -129,25 +137,13 @@ namespace Tsukuyomi.Rendering
             return data.Output;
         }
 
-        private static Vector2Int ViewportSize(in TextureDesc desc)
-        {
-            var viewport = RTHandles.rtHandleProperties.currentViewportSize;
-            return desc.sizeMode switch
-            {
-                TextureSizeMode.Scale => Vector2Int.RoundToInt(Vector2.Scale(viewport, desc.scale)),
-                TextureSizeMode.Functor => desc.func(viewport),
-                _ => new Vector2Int(desc.width, desc.height)
-            };
-        }
-
         private static void DrawBlur(UnsafeGraphContext context, TextureHandle source,
             TextureHandle destination, Material material, int shaderPass, float radius, float highlightLimit = 1f)
         {
             RTHandle input = source;
-            var scale = input.useScaling ? input.rtHandleProperties.rtHandleScale : Vector4.one;
             var properties = context.renderGraphPool.GetTempMaterialPropertyBlock();
             properties.SetTexture(BlitTextureId, input);
-            properties.SetVector(BlitScaleBiasId, new Vector4(scale.x, scale.y, 0f, 0f));
+            properties.SetVector(BlitScaleBiasId, SourceScale(input));
             properties.SetFloat(RadiusId, radius);
             properties.SetFloat(HighlightLimitId, highlightLimit);
             var target = new RenderTargetIdentifier(destination, 0, CubemapFace.Unknown, -1);
@@ -159,7 +155,6 @@ namespace Tsukuyomi.Rendering
         {
             public TextureHandle Output;
             public float Intensity;
-            public override PostBlendKind Kind => PostBlendKind.Diffusion;
 
             public override void SetupUber(UnsafeGraphContext context, Material material)
             {
@@ -174,10 +169,10 @@ namespace Tsukuyomi.Rendering
             var data = context.GetOrCreateData<UberData>();
             data.Output = context.EffectOutput;
             data.Intensity = _intensity;
-            context.AddUberSetup(data);
+            context.AddUberSetup(Kind, data);
         }
 
-        public override void ResetUberMaterial(Material material)
+        internal static void ResetKeyword(Material material)
         {
             material.DisableKeyword(Keyword);
         }

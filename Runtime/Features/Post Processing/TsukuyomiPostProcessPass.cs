@@ -61,7 +61,21 @@ namespace Tsukuyomi.Rendering
         }
         private Material _uberMaterial;
         private Material _packageFallback;
-        private bool _supportsOrderedComposite;
+        private const string PackageShader = "Hidden/Tsukuyomi/Post Processing/UberPost";
+        private Material _template, _composite;
+        private Shader _shader;
+        private bool _supportsOrderedComposite, _packageKernels, _supportsBloom;
+
+        [Flags]
+        private enum Missing { Uber = 1, Bloom = 2, Diffusion = 4, Ordered = 8 }
+        private Missing _reported;
+
+        private void WarnOnce(Missing issue, string message)
+        {
+            if ((_reported & issue) != 0) return;
+            _reported |= issue;
+            Debug.LogWarning(message, _shader);
+        }
 
         public override void CollectTextureSlots(System.Collections.Generic.List<TextureSlot> slots)
         {
@@ -77,35 +91,55 @@ namespace Tsukuyomi.Rendering
         private bool Configure()
         {
             _activeEffects.Clear();
-
-            if (!TsukuyomiRenderPipelineResourcesProvider.TryGet(out TsukuyomiRenderPipelineResources resources))
+            _composite = null;
+            if (!TsukuyomiRenderPipelineResourcesProvider.TryGet(out var resources))
                 return false;
 
+            bool legacyOrder = true;
+            int previous = 0;
             for (int i = 0; i < _effects.Length; i++)
             {
-                if (!_definitions[i].Prepared)
-                    continue;
-                if (!ResolveUberMaterial(resources))
-                    return false;
-                if (_effects[i] is TsukuyomiDiffusionEffect diffusion)
+                if (!_definitions[i].Prepared) continue;
+                if (_activeEffects.Count == 0 && !ResolveUberMaterial(resources)) return false;
+
+                var effect = _effects[i];
+                if (effect is TsukuyomiCustomBloomEffect bloom)
                 {
-                    if (!diffusion.ResolvePasses(_uberMaterial))
+                    if (!bloom.SelectLevels(_packageKernels)) continue;
+                    if (!_supportsBloom)
+                    {
+                        WarnOnce(Missing.Bloom, "Tsukuyomi: skipping Bloom. Check Uber passes 1 through 7.");
                         continue;
-                    // Existing custom Uber shaders can use the package prefilter with their own blur kernels.
-                    if (!diffusion.ResolvePrefilter(_uberMaterial) && !diffusion.ResolvePrefilter(GetPackageUberMaterial()))
+                    }
+                }
+                if (effect is TsukuyomiDiffusionEffect diffusion)
+                {
+                    // Older custom shaders can use the package prefilter with their own blur kernels.
+                    if (!diffusion.ResolvePasses(_uberMaterial) ||
+                        (!diffusion.ResolvePrefilter(_uberMaterial) && !diffusion.ResolvePrefilter(GetPackageUberMaterial())))
+                    {
+                        WarnOnce(Missing.Diffusion, "Tsukuyomi: skipping Diffusion. Check Uber prefilter, downsample and upsample passes.");
                         continue;
+                    }
                 }
 
-                _activeEffects.Add(_effects[i]);
+                legacyOrder &= previous < (int)effect.Kind;
+                previous = (int)effect.Kind;
+                _activeEffects.Add(effect);
             }
 
-            return _activeEffects.Count > 0;
+            if (_activeEffects.Count == 0) return false;
+            // Check the filtered order before recording any auxiliary textures.
+            _composite = _supportsOrderedComposite || legacyOrder ? _uberMaterial : GetPackageUberMaterial();
+            if (_composite != null) return true;
+            WarnOnce(Missing.Ordered, "Tsukuyomi: this Profile requires the ordered UberPost shader. Keeping camera color.");
+            return false;
         }
 
         public override bool IsActive(in FrameContext frame)
         {
             return base.IsActive(frame)
-                && _uberMaterial != null
+                && _composite != null
                 && _activeEffects.Count > 0;
         }
 
@@ -115,6 +149,10 @@ namespace Tsukuyomi.Rendering
             CoreUtils.Destroy(_packageFallback);
             _uberMaterial = null;
             _packageFallback = null;
+            _composite = _template = null;
+            _shader = null;
+            _reported = 0;
+            _activeEffects.Clear();
         }
 
         private sealed class RenderData
@@ -123,19 +161,19 @@ namespace Tsukuyomi.Rendering
             public TextureHandle Destination;
             public readonly TsukuyomiPostProcessPlan Plan = new();
             public Material UberMaterial;
-            public TsukuyomiPostProcessEffect[] Effects;
         }
 
         public override void RecordGraph(in FeatureGraphContext context)
         {
-            if (_uberMaterial == null || context.CameraData.isPreviewCamera || _activeEffects.Count == 0)
+            if (_composite == null || context.CameraData.isPreviewCamera || _activeEffects.Count == 0)
                 return;
 
             TextureHandle source = context.GetTexture(color);
-            if (!source.IsValid())
+            if (!context.CanSample(source))
                 return;
 
-            TextureHandle destination = PassRecorder.CreateTextureLike(context.RenderGraph, source, "_TsukuyomiPostProcessColor");
+            var desc = TextureDescriptors.ColorLike(context.RenderGraph.GetTextureDesc(source), "_TsukuyomiPostProcessColor");
+            TextureHandle destination = context.RenderGraph.CreateTexture(desc);
             if (!destination.IsValid())
                 return;
 
@@ -146,7 +184,7 @@ namespace Tsukuyomi.Rendering
             {
                 var passData = node.Data;
                 node.Builder.UseTexture(source, AccessFlags.Read);
-                node.Builder.UseTexture(destination, AccessFlags.Write);
+                node.Builder.UseTexture(destination, AccessFlags.WriteAll);
                 node.Builder.AllowGlobalStateModification(true);
 
                 TsukuyomiPostProcessPlan plan = passData.Plan;
@@ -160,21 +198,24 @@ namespace Tsukuyomi.Rendering
                     _effectOutputs[i] = TextureHandle.nullHandle;
                 }
 
-                passData.UberMaterial = ResolveCompositeMaterial(plan);
-                passData.Effects = _effects;
+                passData.UberMaterial = _composite;
 
                 passData.Source = source;
                 passData.Destination = destination;
 
                 node.SetRenderFunc(static (state, graphContext) =>
                 {
-                    for (int i = 0; i < state.Effects.Length; i++)
-                        state.Effects[i].ResetUberMaterial(state.UberMaterial);
-
                     state.Plan.SetupUberMaterial(graphContext, state.UberMaterial);
 
                     graphContext.cmd.SetRenderTarget(state.Destination, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
-                    Blitter.BlitTexture(graphContext.cmd, state.Source, new Vector4(1.0f, 1.0f, 0.0f, 0.0f), state.UberMaterial, 0);
+                    RTHandle dest = state.Destination;
+                    if (dest.useScaling)
+                    {
+                        var size = dest.GetScaledSize(dest.rtHandleProperties.currentViewportSize);
+                        graphContext.cmd.SetViewport(new Rect(0, 0, size.x, size.y));
+                    }
+                    Blitter.BlitTexture(graphContext.cmd, state.Source,
+                        TsukuyomiPostProcessEffect.SourceScale(state.Source), state.UberMaterial, 0);
                 });
             }
 
@@ -183,43 +224,39 @@ namespace Tsukuyomi.Rendering
 
         private bool ResolveUberMaterial(TsukuyomiRenderPipelineResources resources)
         {
-            if (_uberMaterial != null)
-                return true;
-
-            if (resources.PostProcessUberMaterial != null)
+            var template = resources.PostProcessUberMaterial;
+            var shader = template != null ? template.shader : resources.PostProcessUberShader;
+            if (!ReferenceEquals(template, _template) || !ReferenceEquals(shader, _shader))
             {
-                _uberMaterial = new Material(resources.PostProcessUberMaterial) { hideFlags = HideFlags.HideAndDontSave };
+                CoreUtils.Destroy(_uberMaterial);
+                _uberMaterial = null;
+                _template = template;
+                _shader = shader;
+                _reported = 0;
             }
-            else if (resources.PostProcessUberShader != null)
+            if (_uberMaterial != null) return true;
+            if (!shader || !shader.isSupported || shader.passCount == 0 || shader.name == "Hidden/InternalErrorShader")
             {
-                _uberMaterial = CoreUtils.CreateEngineMaterial(resources.PostProcessUberShader);
-            }
-            else
-            {
-                Debug.LogError("Tsukuyomi Post Processing requires an Uber shader or material in TsukuyomiRenderPipelineResources.");
+                WarnOnce(Missing.Uber, "Tsukuyomi: missing or unsupported post-processing Uber material or shader. Keeping camera color.");
                 return false;
             }
 
-            _supportsOrderedComposite = _uberMaterial != null && _uberMaterial.HasProperty(TsukuyomiPostProcessPlan.OrderId);
-            return _uberMaterial != null;
-        }
-
-        private Material ResolveCompositeMaterial(TsukuyomiPostProcessPlan plan)
-        {
-            if (_supportsOrderedComposite || plan.UsesLegacyOrder)
-                return _uberMaterial;
-
-            return GetPackageUberMaterial();
+            _uberMaterial = template != null
+                ? new Material(template) { hideFlags = HideFlags.HideAndDontSave }
+                : CoreUtils.CreateEngineMaterial(shader);
+            _supportsOrderedComposite = _uberMaterial.HasProperty(TsukuyomiPostProcessPlan.OrderId);
+            _packageKernels = shader.name == PackageShader;
+            _supportsBloom = _packageKernels || TsukuyomiCustomBloomEffect.HasBloomPasses(_uberMaterial);
+            return true;
         }
 
         private Material GetPackageUberMaterial()
         {
             if (_packageFallback == null)
             {
-                var shader = Shader.Find("Hidden/Tsukuyomi/Post Processing/UberPost");
-                if (shader == null)
-                    throw new InvalidOperationException("The Tsukuyomi UberPost shader is required for this Profile.");
-                _packageFallback = CoreUtils.CreateEngineMaterial(shader);
+                var shader = Shader.Find(PackageShader);
+                if (shader != null && shader.isSupported)
+                    _packageFallback = CoreUtils.CreateEngineMaterial(shader);
             }
             return _packageFallback;
         }

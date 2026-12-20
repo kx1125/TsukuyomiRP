@@ -83,7 +83,7 @@ namespace Tsukuyomi.Rendering
             return output;
         }
 
-        private bool CanSample(TextureHandle source)
+        internal bool CanSample(TextureHandle source)
         {
             if (!source.IsValid() || (Resources.IsActiveTargetBackBuffer && source == Resources.ActiveColor)) return false;
             var desc = RenderGraph.GetTextureDesc(source);

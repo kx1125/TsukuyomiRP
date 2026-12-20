@@ -40,14 +40,15 @@ namespace Tsukuyomi.Rendering
 
         private TsukuyomiTonemappingResolvedSettings(TonemappingPass profile, TsukuyomiTonemappingVolume volume)
         {
-            Enabled = profile.Enabled && Resolve(volume?.enable, true);
-            Mode = Resolve(volume?.mode, profile.TonemappingMode);
-            MaxBrightness = Resolve(volume?.maxBrightness, profile.TonemappingMaxBrightness);
-            Contrast = Resolve(volume?.contrast, profile.TonemappingContrast);
-            LinearSectionStart = Resolve(volume?.linearSectionStart, profile.TonemappingLinearSectionStart);
-            LinearSectionLength = Resolve(volume?.linearSectionLength, profile.TonemappingLinearSectionLength);
-            BlackPow = Resolve(volume?.blackPow, profile.TonemappingBlackPow);
-            BlackMin = Resolve(volume?.blackMin, profile.TonemappingBlackMin);
+            Enabled = profile.Enabled && PostParameters.Value(volume?.enable, true);
+            var mode = PostParameters.Value(volume?.mode, profile.TonemappingMode);
+            Mode = (uint)mode <= (uint)TsukuyomiTonemappingMode.GranTurismo ? mode : TsukuyomiTonemappingMode.None;
+            MaxBrightness = PostParameters.Range(volume?.maxBrightness, profile.TonemappingMaxBrightness, 1f, 20f, 1f);
+            Contrast = PostParameters.Range(volume?.contrast, profile.TonemappingContrast, 0f, 5f, 1.11f);
+            LinearSectionStart = PostParameters.Range(volume?.linearSectionStart, profile.TonemappingLinearSectionStart, 0f, 1f, .2f);
+            LinearSectionLength = PostParameters.Range(volume?.linearSectionLength, profile.TonemappingLinearSectionLength, 0f, 1f, .4f);
+            BlackPow = PostParameters.Range(volume?.blackPow, profile.TonemappingBlackPow, 1f, 3f, 1.29f);
+            BlackMin = PostParameters.Range(volume?.blackMin, profile.TonemappingBlackMin, 0f, 1f, 0f);
         }
 
         public bool IsActive => Enabled && Mode != TsukuyomiTonemappingMode.None;
@@ -61,9 +62,5 @@ namespace Tsukuyomi.Rendering
             return new TsukuyomiTonemappingResolvedSettings(profile, volume);
         }
 
-        private static T Resolve<T>(VolumeParameter<T> parameter, T fallback)
-        {
-            return parameter != null && parameter.overrideState ? parameter.value : fallback;
-        }
     }
 }

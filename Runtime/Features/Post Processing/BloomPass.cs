@@ -40,6 +40,27 @@ namespace Tsukuyomi.Rendering
         private const int PreBlurPass = 3;
         private const int FirstMipBlurPass = 4;
         private const int CombinePass = 7;
+        private static readonly string[] PassNames =
+        {
+            "Custom Bloom Prefilter", "Custom Bloom Downsample", "Custom Bloom Pre Blur",
+            "Custom Bloom Mip Blur 0", "Custom Bloom Mip Blur 1", "Custom Bloom Mip Blur 2", "Custom Bloom Combine"
+        };
+
+        internal static bool HasBloomPasses(Material material)
+        {
+            if (material.passCount <= CombinePass) return false;
+            // Legacy shaders may expose only indices. If they advertise our names, require the full layout.
+            int named = 0;
+            for (int i = 0; i < PassNames.Length; i++)
+            {
+                int index = material.FindPass(PassNames[i]);
+                if (index < 0) continue;
+                if (index != i + PrefilterPass) return false;
+                ++named;
+            }
+            return named == 0 || named == PassNames.Length;
+        }
+
         private const string BloomKeyword = "_TSUKUYOMI_CUSTOM_BLOOM";
 
         private static readonly int BlitTextureId = Shader.PropertyToID("_BlitTexture");
@@ -61,6 +82,8 @@ namespace Tsukuyomi.Rendering
 
         public override string Name => "Custom Bloom";
 
+        public override PostBlendKind Kind => PostBlendKind.Bloom;
+
         public override bool Configure(
             PostProcessPassDefinition profile,
             VolumeStack volumeStack,
@@ -71,7 +94,19 @@ namespace Tsukuyomi.Rendering
             return _settings.IsActive;
         }
 
-        public override void ResetUberMaterial(Material material)
+        // Only the package kernels guarantee that zero weights have no other side effects.
+        private int _levels;
+        private bool _prune;
+
+        internal bool SelectLevels(bool packageKernels)
+        {
+            _prune = packageKernels;
+            var w = _settings.BlurCompositeWeight;
+            _levels = !_prune || w.w > 0f ? Iterations : w.z > 0f ? 2 : w.y > 0f ? 1 : 0;
+            return _levels > 0 || w.x > 0f;
+        }
+
+        internal static void ResetKeyword(Material material)
         {
             material.DisableKeyword(BloomKeyword);
         }
@@ -80,6 +115,7 @@ namespace Tsukuyomi.Rendering
         private sealed class RenderData
         {
             public TextureHandle Source, Prefilter, PrefilterBlur;
+            public int Levels;
             public Material Material;
             public TsukuyomiCustomBloomResolvedSettings Settings;
             public readonly TextureHandle[] MipUp = new TextureHandle[Iterations];
@@ -98,11 +134,12 @@ namespace Tsukuyomi.Rendering
                 var properties = graphContext.renderGraphPool.GetTempMaterialPropertyBlock();
                 var horizontal = new Vector4(1f, 0f, 0f, 0f);
                 var vertical = new Vector4(0f, 1f, 0f, 0f);
-                properties.SetVector(BlitScaleBiasId, new Vector4(1f, 1f, 0f, 0f));
+                properties.SetVector(BlitScaleBiasId, SourceScale(Source));
                 properties.SetVector(BloomParamsId, Settings.Params);
                 properties.SetVector(BloomBlurCompositeWeightId, Settings.BlurCompositeWeight);
                 properties.SetColor(BloomColorTintId, Settings.Tint);
                 Draw(graphContext, properties, Source, Prefilter, PrefilterPass);
+                properties.SetVector(BlitScaleBiasId, new Vector4(1f, 1f, 0f, 0f));
 
                 properties.SetVector(BloomBlurScalerId, horizontal);
                 Draw(graphContext, properties, Prefilter, PrefilterBlur, PreBlurPass);
@@ -110,14 +147,15 @@ namespace Tsukuyomi.Rendering
                 Draw(graphContext, properties, PrefilterBlur, Prefilter, PreBlurPass);
 
                 TextureHandle last = Prefilter;
-                for (int level = 0; level < Iterations; level++)
+                for (int level = 0; level < Levels; level++)
                 {
                     Draw(graphContext, properties, last, MipDown[level], DownsamplePass);
                     last = MipDown[level];
                 }
 
-                for (int level = 0; level < Iterations; level++)
+                for (int level = 0; level < Levels; level++)
                 {
+                    if (!MipUp[level].IsValid()) continue;
                     int passIndex = FirstMipBlurPass + level;
                     properties.SetVector(BloomBlurScalerId, horizontal);
                     Draw(graphContext, properties, MipDown[level], MipUp[level], passIndex);
@@ -126,7 +164,8 @@ namespace Tsukuyomi.Rendering
                 }
 
                 for (int level = 0; level < Iterations; level++)
-                    properties.SetTexture(BloomMipDownIds[level], MipDown[level]);
+                    // Combine samples every slot. Never bind an absent mip or reuse the last camera's handle.
+                    properties.SetTexture(BloomMipDownIds[level], level < Levels ? MipDown[level] : Prefilter);
 
                 Draw(graphContext, properties, Prefilter, PrefilterBlur, CombinePass);
             }
@@ -136,7 +175,6 @@ namespace Tsukuyomi.Rendering
         {
             public TextureHandle Output;
             public TsukuyomiCustomBloomResolvedSettings Settings;
-            public override PostBlendKind Kind => PostBlendKind.Bloom;
             public override void SetupUber(UnsafeGraphContext graphContext, Material material)
             {
                 graphContext.cmd.SetGlobalTexture(BloomTextureId, Output);
@@ -156,14 +194,7 @@ namespace Tsukuyomi.Rendering
             var data = context.GetOrCreateData<UberData>();
             data.Output = context.EffectOutput;
             data.Settings = _settings;
-            context.AddUberSetup(data);
-        }
-
-        private static TextureDesc CreateColorDesc(RenderTextureDescriptor camera, int width, int height, string name)
-        {
-            var format = camera.graphicsFormat == UnityEngine.Experimental.Rendering.GraphicsFormat.None
-                ? UnityEngine.Experimental.Rendering.GraphicsFormat.R16G16B16A16_SFloat : camera.graphicsFormat;
-            return TextureDescriptors.Color2D(width, height, format, name, FilterMode.Bilinear);
+            context.AddUberSetup(Kind, data);
         }
 
         public override TextureHandle RecordGraph(in FeatureGraphContext graph, TextureHandle source, Material material)
@@ -172,24 +203,31 @@ namespace Tsukuyomi.Rendering
             using var node = graph.AddUnsafe<RenderData>(Name, _sampler);
             var data = node.Data;
             node.ReadTexture(source);
-            var resources = node.Resources;
-            RenderTextureDescriptor cameraDescriptor = graph.CameraData.cameraTargetDescriptor;
-            int width = Mathf.Max(1, cameraDescriptor.width / 4);
-            int height = Mathf.Max(1, cameraDescriptor.height / 4);
+            var desc = TextureDescriptors.ColorLike(graph.RenderGraph.GetTextureDesc(source), "_TsukuyomiBloomPrefilter");
+            var size = ViewportSize(desc);
+            desc.sizeMode = TextureSizeMode.Explicit;
+            desc.width = Mathf.Max(1, size.x / 4);
+            desc.height = Mathf.Max(1, size.y / 4);
+            desc.filterMode = FilterMode.Bilinear;
+            desc.wrapMode = TextureWrapMode.Clamp;
 
-            TextureHandle prefilter = resources.CreateTexture(CreateColorDesc(graph.CameraData.cameraTargetDescriptor, width, height, "_TsukuyomiBloomPrefilter"), AccessFlags.ReadWrite);
-            TextureHandle prefilterBlur = resources.CreateTexture(CreateColorDesc(graph.CameraData.cameraTargetDescriptor, width, height, "_TsukuyomiBloomPrefilterBlur"), AccessFlags.ReadWrite);
-            TextureHandle[] mipUp = data.MipUp;
-            TextureHandle[] mipDown = data.MipDown;
-
-            int mipWidth = width;
-            int mipHeight = height;
+            var prefilter = node.Builder.CreateTransientTexture(desc);
+            desc.name = "_TsukuyomiBloomPrefilterBlur";
+            var prefilterBlur = node.Resources.CreateTexture(desc, AccessFlags.WriteAll);
+            data.Levels = _levels;
             for (int level = 0; level < Iterations; level++)
             {
-                mipWidth = Mathf.Max(1, mipWidth / 2);
-                mipHeight = Mathf.Max(1, mipHeight / 2);
-                mipUp[level] = resources.CreateTexture(CreateColorDesc(graph.CameraData.cameraTargetDescriptor, mipWidth, mipHeight, MipUpNames[level]), AccessFlags.ReadWrite);
-                mipDown[level] = resources.CreateTexture(CreateColorDesc(graph.CameraData.cameraTargetDescriptor, mipWidth, mipHeight, MipDownNames[level]), AccessFlags.ReadWrite);
+                data.MipUp[level] = data.MipDown[level] = TextureHandle.nullHandle;
+                if (level >= _levels) continue;
+
+                // Downsample all the way to the last contributing mip before blurring any mip.
+                desc.width = Mathf.Max(1, desc.width / 2);
+                desc.height = Mathf.Max(1, desc.height / 2);
+                desc.name = MipDownNames[level];
+                data.MipDown[level] = node.Builder.CreateTransientTexture(desc);
+                if (_prune && _settings.BlurCompositeWeight[level + 1] == 0f) continue;
+                desc.name = MipUpNames[level];
+                data.MipUp[level] = node.Builder.CreateTransientTexture(desc);
             }
 
             data.Source = source;

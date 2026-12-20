@@ -23,12 +23,12 @@ namespace Tsukuyomi.Rendering
             m_Value = Clamp01(Vector4.Lerp(from, to, t));
         }
 
-        private static Vector4 Clamp01(Vector4 value)
+        internal static Vector4 Clamp01(Vector4 value)
         {
-            value.x = Mathf.Clamp01(value.x);
-            value.y = Mathf.Clamp01(value.y);
-            value.z = Mathf.Clamp01(value.z);
-            value.w = Mathf.Clamp01(value.w);
+            value.x = float.IsFinite(value.x) ? Mathf.Clamp01(value.x) : 0f;
+            value.y = float.IsFinite(value.y) ? Mathf.Clamp01(value.y) : 0f;
+            value.z = float.IsFinite(value.z) ? Mathf.Clamp01(value.z) : 0f;
+            value.w = float.IsFinite(value.w) ? Mathf.Clamp01(value.w) : 0f;
             return value;
         }
     }
@@ -58,13 +58,16 @@ namespace Tsukuyomi.Rendering
 
         private TsukuyomiCustomBloomResolvedSettings(BloomPass profile, TsukuyomiCustomBloomVolume volume)
         {
-            Enabled = profile.Enabled && Resolve(volume?.enable, true);
-            Threshold = Resolve(volume?.threshold, profile.CustomBloomThreshold);
-            Intensity = Resolve(volume?.intensity, profile.CustomBloomIntensity);
-            LumRangeScale = Resolve(volume?.lumRangeScale, profile.CustomBloomLumRangeScale);
-            PreFilterScale = Resolve(volume?.preFilterScale, profile.CustomBloomPreFilterScale);
-            BlurCompositeWeight = Clamp01(Resolve(volume?.blurCompositeWeight, profile.CustomBloomBlurCompositeWeight));
-            Tint = Resolve(volume?.tint, profile.CustomBloomTint);
+            Enabled = profile.Enabled && PostParameters.Value(volume?.enable, true);
+            Threshold = PostParameters.Range(volume?.threshold, profile.CustomBloomThreshold, 0f, float.MaxValue, .7f);
+            Intensity = PostParameters.Range(volume?.intensity, profile.CustomBloomIntensity, 0f, float.MaxValue, 0f);
+            LumRangeScale = PostParameters.Range(volume?.lumRangeScale, profile.CustomBloomLumRangeScale, 0f, 1f, .2f);
+            PreFilterScale = PostParameters.Range(volume?.preFilterScale, profile.CustomBloomPreFilterScale, 0f, 5f, 0f);
+            BlurCompositeWeight = ClampedVector4Parameter.Clamp01(
+                PostParameters.Value(volume?.blurCompositeWeight, profile.CustomBloomBlurCompositeWeight));
+            var tint = PostParameters.Value(volume?.tint, profile.CustomBloomTint);
+            Tint = float.IsFinite(tint.r) && float.IsFinite(tint.g) && float.IsFinite(tint.b) && float.IsFinite(tint.a)
+                ? tint : new Color(1f, 1f, 1f, 0f);
         }
 
         public bool IsActive => Enabled && Intensity > 0.0f && PreFilterScale > 0.0f;
@@ -74,35 +77,6 @@ namespace Tsukuyomi.Rendering
         public static TsukuyomiCustomBloomResolvedSettings From(BloomPass profile, TsukuyomiCustomBloomVolume volume)
         {
             return new TsukuyomiCustomBloomResolvedSettings(profile, volume);
-        }
-
-        private static bool Resolve(BoolParameter parameter, bool fallback)
-        {
-            return parameter != null && parameter.overrideState ? parameter.value : fallback;
-        }
-
-        private static float Resolve(VolumeParameter<float> parameter, float fallback)
-        {
-            return parameter != null && parameter.overrideState ? parameter.value : fallback;
-        }
-
-        private static Vector4 Resolve(VolumeParameter<Vector4> parameter, Vector4 fallback)
-        {
-            return parameter != null && parameter.overrideState ? parameter.value : fallback;
-        }
-
-        private static Color Resolve(VolumeParameter<Color> parameter, Color fallback)
-        {
-            return parameter != null && parameter.overrideState ? parameter.value : fallback;
-        }
-
-        private static Vector4 Clamp01(Vector4 value)
-        {
-            value.x = Mathf.Clamp01(value.x);
-            value.y = Mathf.Clamp01(value.y);
-            value.z = Mathf.Clamp01(value.z);
-            value.w = Mathf.Clamp01(value.w);
-            return value;
         }
     }
 }

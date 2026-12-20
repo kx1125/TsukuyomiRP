@@ -22,12 +22,40 @@ namespace Tsukuyomi.Rendering
 
         public abstract void Record(in TsukuyomiPostProcessBuildContext context);
 
-        public virtual void ResetUberMaterial(Material material)
+        public abstract PostBlendKind Kind { get; }
+
+        protected static Vector2Int ViewportSize(in TextureDesc desc)
         {
+            var viewport = RTHandles.rtHandleProperties.currentViewportSize;
+            return desc.sizeMode switch
+            {
+                TextureSizeMode.Scale => Vector2Int.RoundToInt(Vector2.Scale(viewport, desc.scale)),
+                TextureSizeMode.Functor => desc.func(viewport),
+                _ => new Vector2Int(desc.width, desc.height)
+            };
+        }
+
+        internal static Vector4 SourceScale(RTHandle input)
+        {
+            var scale = input.useScaling ? input.rtHandleProperties.rtHandleScale : Vector4.one;
+            return new Vector4(scale.x, scale.y, 0f, 0f);
         }
 
         public virtual void Dispose()
         {
+        }
+    }
+
+    // The stack already contains the weighted value. Only unoverridden fields use the Profile.
+    internal static class PostParameters
+    {
+        internal static T Value<T>(VolumeParameter<T> field, T fallback)
+            => field?.overrideState == true ? field.value : fallback;
+
+        internal static float Range(VolumeParameter<float> field, float fallback, float min, float max, float invalid)
+        {
+            float value = Value(field, fallback);
+            return float.IsFinite(value) ? Mathf.Clamp(value, min, max) : invalid;
         }
     }
 
@@ -41,7 +69,6 @@ namespace Tsukuyomi.Rendering
 
     internal abstract class TsukuyomiPostProcessData
     {
-        public abstract PostBlendKind Kind { get; }
         public abstract void SetupUber(UnsafeGraphContext context, Material material);
     }
 
@@ -52,9 +79,6 @@ namespace Tsukuyomi.Rendering
         private readonly TsukuyomiPassData _effectData = new();
         private readonly List<TsukuyomiPostProcessData> _steps = new();
         private Vector4 _order;
-
-        public bool UsesLegacyOrder => (_order.y == 0 || _order.x < _order.y)
-            && (_order.z == 0 || _order.y < _order.z);
 
         public T GetOrCreateData<T>() where T : class, new()
         {
@@ -67,14 +91,18 @@ namespace Tsukuyomi.Rendering
             _order = Vector4.zero;
         }
 
-        public void AddUberSetup(TsukuyomiPostProcessData data)
+        public void AddUberSetup(PostBlendKind kind, TsukuyomiPostProcessData data)
         {
-            _order[_steps.Count] = (int)data.Kind;
+            _order[_steps.Count] = (int)kind;
             _steps.Add(data);
         }
 
         public void SetupUberMaterial(UnsafeGraphContext context, Material material)
         {
+            // A cloned material may have a keyword enabled even when its node is absent.
+            TsukuyomiCustomBloomEffect.ResetKeyword(material);
+            TsukuyomiDiffusionEffect.ResetKeyword(material);
+            TsukuyomiTonemappingEffect.ResetKeywords(material);
             material.SetVector(OrderId, _order);
             for (int i = 0; i < _steps.Count; i++)
                 _steps[i].SetupUber(context, material);
@@ -143,9 +171,9 @@ namespace Tsukuyomi.Rendering
             GraphResources.UseTexture(handle, access);
         }
 
-        public void AddUberSetup(TsukuyomiPostProcessData data)
+        public void AddUberSetup(PostBlendKind kind, TsukuyomiPostProcessData data)
         {
-            _plan.AddUberSetup(data);
+            _plan.AddUberSetup(kind, data);
         }
     }
 }

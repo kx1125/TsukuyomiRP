@@ -59,6 +59,8 @@ namespace Tsukuyomi.Rendering
 
         public override string Name => "Tonemapping";
 
+        public override PostBlendKind Kind => PostBlendKind.Tonemapping;
+
         public override bool Configure(
             PostProcessPassDefinition profile,
             VolumeStack volumeStack,
@@ -69,15 +71,9 @@ namespace Tsukuyomi.Rendering
             return _settings.IsActive;
         }
 
-        public override void ResetUberMaterial(Material material)
-        {
-            DisableKeywords(material);
-        }
-
         private sealed class RenderData : TsukuyomiPostProcessData
         {
             public TsukuyomiTonemappingResolvedSettings Settings;
-            public override PostBlendKind Kind => PostBlendKind.Tonemapping;
 
             public override void SetupUber(UnityEngine.Rendering.RenderGraphModule.UnsafeGraphContext graphContext, Material material)
             {
@@ -93,10 +89,10 @@ namespace Tsukuyomi.Rendering
         {
             var data = context.GetOrCreateData<RenderData>();
             data.Settings = _settings;
-            context.AddUberSetup(data);
+            context.AddUberSetup(Kind, data);
         }
 
-        private static void DisableKeywords(Material material)
+        internal static void ResetKeywords(Material material)
         {
             material.DisableKeyword(NeutralKeyword);
             material.DisableKeyword(AcesKeyword);

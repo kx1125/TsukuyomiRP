@@ -86,7 +86,9 @@ Shader "Hidden/Tsukuyomi/Post Processing/UberPost"
 
             float3 T = m * pow(max(x / m, 0.0), c) + b;
             float3 L = m + a * (x - m);
-            float3 S = P - (P - S1) * exp(CP * (x - S0));
+            // The shoulder is masked below S0. Its unused exponential can otherwise overflow
+            // when the linear section reaches the peak, yielding infinity times zero.
+            float3 S = P - (P - S1) * exp(CP * max(x - S0, 0.0));
             return saturate(T * w0 + L * w1 + S * w2);
         }
 
@@ -110,6 +112,8 @@ Shader "Hidden/Tsukuyomi/Post Processing/UberPost"
             UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(input);
             float2 uv = UnityStereoTransformScreenSpaceTex(input.texcoord);
             half4 color = SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, uv);
+            // Auxiliary textures cover exactly the viewport even when the source RTHandle is larger.
+            uv = UnityStereoTransformScreenSpaceTex(DYNAMIC_SCALING_REMOVE_SCALEBIAS(input.texcoord));
 
         #if defined(_TSUKUYOMI_CUSTOM_BLOOM)
             half3 bloom = DecodeHDR(SAMPLE_TEXTURE2D_X(_TsukuyomiBloomTexture, sampler_LinearClamp, uv));
@@ -137,9 +141,15 @@ Shader "Hidden/Tsukuyomi/Post Processing/UberPost"
             return color;
         }
 
+        float2 ClampSourceUV(float2 uv)
+        {
+            // A scaled camera can occupy a sub-rectangle of the allocated color texture.
+            return min(uv, _BlitScaleBias.xy - 0.5 * abs(_BlitTexture_TexelSize.xy));
+        }
+
         float3 SampleDiffusion(float2 uv)
         {
-            return SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, uv).rgb;
+            return SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, ClampSourceUV(uv)).rgb;
         }
 
         float3 SampleDiffusionDown(float2 uv, bool limitHighlights)
@@ -201,13 +211,13 @@ Shader "Hidden/Tsukuyomi/Post Processing/UberPost"
             float2 texelSize = _BlitTexture_TexelSize.xy;
 
             half3 color = 0.0;
-            color += SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, uv + half2(-1.0, -1.0) * texelSize).rgb;
-            color += SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, uv + half2( 1.0, -1.0) * texelSize).rgb;
-            color += SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, uv + half2(-1.0,  1.0) * texelSize).rgb;
-            color += SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, uv + half2( 1.0,  1.0) * texelSize).rgb;
+            color += SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, ClampSourceUV(uv + half2(-1.0, -1.0) * texelSize)).rgb;
+            color += SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, ClampSourceUV(uv + half2( 1.0, -1.0) * texelSize)).rgb;
+            color += SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, ClampSourceUV(uv + half2(-1.0,  1.0) * texelSize)).rgb;
+            color += SAMPLE_TEXTURE2D_X(_BlitTexture, sampler_LinearClamp, ClampSourceUV(uv + half2( 1.0,  1.0) * texelSize)).rgb;
             color *= 0.25;
 
-            color *= rcp(1.0 + BloomLumRangeScale * Luminance(color));
+            color *= rcp(1.0 + BloomLumRangeScale * max(0.0, Luminance(color)));
             color = max(half3(0.0, 0.0, 0.0), color - BloomThreshold);
             color *= BloomPreFilterScale;
             color = lerp(color, _TsukuyomiBloomColorTint.rgb * Luminance(color), _TsukuyomiBloomColorTint.a);

@@ -58,7 +58,7 @@ Place the URP **Screen Space Reflection** and **Screen Space Ambient Occlusion**
 
 ## Post-processing
 
-Enable **Post Processing** on the camera and add **Bloom**, **Diffusion** or **Tonemapping** to the **BeforePostProcess** stage. The custom composite blends the active effects in Profile order. In the development checkout, an active URP tonemapper or Bloom composite replaces the matching custom effect and leaves Diffusion available. To tune Diffusion, set **Intensity**, **Radius** and **Highlight Limit** on the node or in the **TsukuyomiRP/Postprocessing/Diffusion** Volume override.
+See the [post-processing guide](Documentation~/PostProcessing.md) for ordering, scaling, and custom material compatibility. Enable **Post Processing** on the camera and add **Bloom**, **Diffusion** or **Tonemapping** to the **BeforePostProcess** stage. The custom composite blends the active effects in Profile order. In the development checkout, an active URP tonemapper or Bloom composite replaces the matching custom effect and leaves Diffusion available. To tune Diffusion, set **Intensity**, **Radius** and **Highlight Limit** on the node or in the **TsukuyomiRP/Postprocessing/Diffusion** Volume override.
 
 ## Toon environment materials and object outlines
 

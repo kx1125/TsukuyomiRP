@@ -57,6 +57,7 @@ playground.xcworkspace
 !/Documentation~/NativeRendering.md
 !/Documentation~/ShadowValidation.md
 !/Documentation~/SceneEffects.md
+!/Documentation~/PostProcessing.md
 
 # Unity generated directories
 /[Ll]ibrary/

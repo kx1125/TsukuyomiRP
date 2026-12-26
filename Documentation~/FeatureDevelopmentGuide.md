@@ -2,6 +2,8 @@
 
 适用于 `6.7` 分支，首个标签为 `6.7/v0.1.0`，要求 Unity 6000.7 和 URP/Core 17.7。旧超分宏保持关闭。相机状态、曝光和遮罩的使用方式见[原生超分开发说明](NativeUpscaling.md)。
 
+第一人称视图、RenderObject 自定义剔除和 Shuriken 贴花设置见[第一人称视图与粒子贴花](FirstPersonAndDecals.md)。
+
 ## 配置和使用
 
 `TsukuyomiFeature` 只负责配置同步、相机准备、运行时生命周期和计划入队。所有效果来自 `TsukuyomiPipelineProfile.Passes`；Profile 只保存节点配置和布局，没有效果专用字段或固定装配路径。

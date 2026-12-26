@@ -122,7 +122,7 @@ Shader "TsukuyomiRP/Particles/Particles_Decal"
             };
 
             #define UNITY_PARTICLE_INSTANCE_DATA ParticleDecalInstanceData
-            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/ParticlesInstancing.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/Shaders/Particles/ParticlesInstancing.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _MainTex_ST;
@@ -196,6 +196,12 @@ Shader "TsukuyomiRP/Particles/Particles_Decal"
                 float4 positionCS : SV_POSITION;
                 half4 color : COLOR;
                 nointerpolation half customData : TEXCOORD0;
+                #if defined(UNITY_PARTICLE_INSTANCING_ENABLED)
+                nointerpolation float4 inverseX : TEXCOORD1;
+                nointerpolation float4 inverseY : TEXCOORD2;
+                nointerpolation float4 inverseZ : TEXCOORD3;
+                nointerpolation float3 forwardWS : TEXCOORD4;
+                #endif
                 UNITY_VERTEX_INPUT_INSTANCE_ID
                 UNITY_VERTEX_OUTPUT_STEREO
             };
@@ -246,7 +252,38 @@ Shader "TsukuyomiRP/Particles/Particles_Decal"
 
                 #if defined(UNITY_PARTICLE_INSTANCING_ENABLED)
                 ParticleDecalInstanceData data = unity_ParticleInstanceData[unity_InstanceID];
-                output.positionCS = TransformObjectToHClip(input.positionOS.xyz);
+                // 17.7's procedural setup no longer writes UNITY_MATRIX_M / UNITY_MATRIX_I_M.
+                // Build the inverse once per vertex from the exact same affine transform as the box.
+                float3 x = data.transform._11_21_31;
+                float3 y = data.transform._12_22_32;
+                float3 z = data.transform._13_23_33;
+                float3 origin = data.transform._14_24_34;
+                float3 yz = cross(y, z);
+                float det = dot(x, yz);
+                float axisProduct = dot(x,x) * dot(y,y) * dot(z,z);
+                if (!(det * det > max(1e-30, axisProduct * 1e-12)))
+                {
+                    // Particles may shrink to zero as they expire. Collapse outside the clip volume.
+                    output.positionCS = float4(2, 2, 2, 1);
+                    output.color = 0;
+                    output.customData = 0;
+                    output.inverseX = output.inverseY = output.inverseZ = 0;
+                    output.forwardWS = 0;
+                    return output;
+                }
+                float invDet = rcp(det);
+                float3 ix = yz * invDet;
+                float3 iy = cross(z, x) * invDet;
+                float3 iz = cross(x, y) * invDet;
+                output.inverseX = float4(ix, -dot(ix, origin));
+                output.inverseY = float4(iy, -dot(iy, origin));
+                output.inverseZ = float4(iz, -dot(iz, origin));
+                output.forwardWS = SafeNormalize(z);
+
+                // A mirrored centered cube occupies the same volume but reverses triangle winding.
+                float3 corner = input.positionOS.xyz;
+                if (det < 0) corner.x = -corner.x;
+                output.positionCS = TransformWorldToHClip(ParticleInstancingTransformPosition(data.transform, corner));
                 output.color = lerp(half4(1, 1, 1, 1), input.color, unity_ParticleUseMeshColors);
                 output.color *= half4(UnpackFromR8G8B8A8(data.color));
                 output.customData = saturate(data.customData);
@@ -268,22 +305,30 @@ Shader "TsukuyomiRP/Particles/Particles_Decal"
                 float rawDepth = SampleSceneDepth(screenUV);
 
                 #if UNITY_REVERSED_Z
-                clip(rawDepth - 0.00001);
                 float deviceDepth = rawDepth;
+                float depthCoverage = rawDepth - 0.00001;
                 #else
-                clip(0.99999 - rawDepth);
                 float deviceDepth = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, rawDepth);
+                float depthCoverage = 0.99999 - rawDepth;
                 #endif
 
                 float3 positionWS = ComputeWorldSpacePosition(screenUV, deviceDepth, UNITY_MATRIX_I_VP);
+                // Calculate quad derivatives before discarding sky or pixels outside the volume.
+                float3 surface = cross(ddy(positionWS), ddx(positionWS));
+                clip(depthCoverage);
+                #if defined(UNITY_PARTICLE_INSTANCING_ENABLED)
+                float4 receiver = float4(positionWS, 1.0);
+                float3 positionOS = float3(dot(input.inverseX, receiver), dot(input.inverseY, receiver), dot(input.inverseZ, receiver));
+                float3 decalForwardWS = input.forwardWS;
+                #else
                 float3 positionOS = TransformWorldToObject(positionWS);
-                float decalDepth = positionOS.z;
-                float maxBoxDistance = max(abs(positionOS.x), max(abs(positionOS.y), abs(decalDepth)));
+                float3 decalForwardWS = SafeNormalize(TransformObjectToWorldDir(float3(0, 0, 1)));
+                #endif
+                float maxBoxDistance = max(abs(positionOS.x), max(abs(positionOS.y), abs(positionOS.z)));
                 clip(0.5001 - maxBoxDistance);
 
-                float3 normalWS = SafeNormalize(cross(ddy(positionWS), ddx(positionWS)));
+                float3 normalWS = SafeNormalize(surface);
                 // Local +Z is the decal normal/forward; projection travels along local -Z.
-                float3 decalForwardWS = SafeNormalize(TransformObjectToWorldDir(float3(0, 0, 1)));
                 half surfaceFacing = saturate(dot(normalWS, decalForwardWS));
                 half startCos = cos(radians(_AngleFadeStart));
                 half endCos = cos(radians(_AngleFadeEnd));
@@ -292,14 +337,22 @@ Shader "TsukuyomiRP/Particles/Particles_Decal"
 
                 float2 decalUV = positionOS.xy + 0.5;
 
-                float2 noiseUV = decalUV * _NoiseTex_ST.xy + _NoiseTex_ST.zw;
-                #if defined(_NOISETEX_ROTATOR_ROTATE_NOISETEX)
-                noiseUV = RotateUV(noiseUV, _NoiseTex_MoveCenter.zw, _NoiseTex_Rota * _Time.y);
-                #elif defined(_NOISETEX_ROTATOR_MOVE_NOISETEX)
-                noiseUV += _NoiseTex_MoveCenter.xy * _Time.y;
+                half noise = 0;
+                bool useNoise = _NoiseMask > 0.5h || _NoiseDistortion > 0.5h;
+                #if defined(_USEDISSOLVE)
+                useNoise = useNoise || _NoiseDissolve > 0.5h;
                 #endif
-                half noise = SelectTextureChannel(
-                    SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex, noiseUV), _NoiseTex_Channel) * 2.0h - 1.0h;
+                UNITY_BRANCH if (useNoise)
+                {
+                    float2 noiseUV = decalUV * _NoiseTex_ST.xy + _NoiseTex_ST.zw;
+                    #if defined(_NOISETEX_ROTATOR_ROTATE_NOISETEX)
+                    noiseUV = RotateUV(noiseUV, _NoiseTex_MoveCenter.zw, _NoiseTex_Rota * _Time.y);
+                    #elif defined(_NOISETEX_ROTATOR_MOVE_NOISETEX)
+                    noiseUV += _NoiseTex_MoveCenter.xy * _Time.y;
+                    #endif
+                    noise = SelectTextureChannel(
+                        SAMPLE_TEXTURE2D(_NoiseTex, sampler_NoiseTex, noiseUV), _NoiseTex_Channel) * 2.0h - 1.0h;
+                }
 
                 float2 maskUV = decalUV * _MaskTex_ST.xy + _MaskTex_ST.zw;
                 if (_NoiseMask > 0.5h)
@@ -313,17 +366,21 @@ Shader "TsukuyomiRP/Particles/Particles_Decal"
                     SAMPLE_TEXTURE2D(_MaskTex, sampler_MaskTex, maskUV), _MaskTex_Channel);
                 mask = pow(abs(mask), max(_MaskPower, 0.0001h));
 
-                float2 distortionUV = decalUV * _DistortionTex_ST.xy + _DistortionTex_ST.zw;
-                if (_NoiseDistortion > 0.5h)
-                    distortionUV += noise * _NoiseDistortionInt;
-                #if defined(_DISTORTIONTEX_ROTATOR_ROTATE_DISTORTIONTEX)
-                distortionUV = RotateUV(distortionUV, _DistortionTex_MoveCenter.zw, _DistortionTex_Rota * _Time.y);
-                #elif defined(_DISTORTIONTEX_ROTATOR_MOVE_DISTORTIONTEX)
-                distortionUV += _DistortionTex_MoveCenter.xy * _Time.y;
-                #endif
-                half distortionSample = SelectTextureChannel(
-                    SAMPLE_TEXTURE2D(_DistortionTex, sampler_DistortionTex, distortionUV), _DistortionTex_Channel);
-                half distortion = (distortionSample * 2.0h - 1.0h) * _Distortion;
+                half distortion = 0;
+                UNITY_BRANCH if (_Distortion != 0)
+                {
+                    float2 distortionUV = decalUV * _DistortionTex_ST.xy + _DistortionTex_ST.zw;
+                    if (_NoiseDistortion > 0.5h)
+                        distortionUV += noise * _NoiseDistortionInt;
+                    #if defined(_DISTORTIONTEX_ROTATOR_ROTATE_DISTORTIONTEX)
+                    distortionUV = RotateUV(distortionUV, _DistortionTex_MoveCenter.zw, _DistortionTex_Rota * _Time.y);
+                    #elif defined(_DISTORTIONTEX_ROTATOR_MOVE_DISTORTIONTEX)
+                    distortionUV += _DistortionTex_MoveCenter.xy * _Time.y;
+                    #endif
+                    half distortionSample = SelectTextureChannel(
+                        SAMPLE_TEXTURE2D(_DistortionTex, sampler_DistortionTex, distortionUV), _DistortionTex_Channel);
+                    distortion = (distortionSample * 2.0h - 1.0h) * _Distortion;
+                }
 
                 half dissolveVisibility = 1.0h;
                 half3 dissolveTint = _MainColor.rgb;

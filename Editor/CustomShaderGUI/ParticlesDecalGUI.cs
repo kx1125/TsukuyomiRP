@@ -4,6 +4,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering.Universal;
 
+[Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
 public sealed class ParticlesDecalGUI : ShaderGUI
 {
     private static readonly List<ParticleSystemVertexStream> RequiredStreams = new()
@@ -30,7 +31,10 @@ public sealed class ParticlesDecalGUI : ShaderGUI
         if (material == null)
             return;
 
-        DrawSetupValidation(material);
+        if (materialEditor.targets.Length == 1)
+            DrawSetupValidation(material);
+        else
+            EditorGUILayout.HelpBox("Select one material to inspect or repair its scene renderers.", MessageType.Info);
 
         s_ProjectionFoldout = ShaderGUIHelper.GetFoldOut(
             s_ProjectionFoldout,
@@ -291,8 +295,9 @@ public sealed class ParticlesDecalGUI : ShaderGUI
             }
         }
 
-        SynchronizeKeywords(materialEditor.targets);
-        base.OnGUI(materialEditor, new MaterialProperty[] { });
+        foreach (var target in materialEditor.targets)
+            if (target is Material selected) ValidateMaterial(selected);
+        base.OnGUI(materialEditor, System.Array.Empty<MaterialProperty>());
     }
 
     private static void DrawTexture(
@@ -341,27 +346,27 @@ public sealed class ParticlesDecalGUI : ShaderGUI
         moveCenterProperty.vectorValue = moveCenter;
     }
 
-    private static void SynchronizeKeywords(Object[] targets)
+    public override void ValidateMaterial(Material material)
     {
-        foreach (Object target in targets)
-        {
-            if (target is not Material material)
-                continue;
-
-            SetKeyword(material, "_USEDISSOLVE", material.GetFloat("_UseDissolve") > 0.5f);
-            SetKeyword(material, "_USECUSTOMDATA", material.GetFloat("_UseCustomData") > 0.5f);
-        }
+        SetKeyword(material, "_USEDISSOLVE", material.GetFloat("_UseDissolve") > 0.5f);
+        SetKeyword(material, "_USECUSTOMDATA", material.GetFloat("_UseCustomData") > 0.5f);
     }
 
     private static void SetKeyword(Material material, string keyword, bool enabled)
     {
+        if (material.IsKeywordEnabled(keyword) == enabled) return;
         if (enabled)
             material.EnableKeyword(keyword);
         else
             material.DisableKeyword(keyword);
     }
 
-    private static void DrawSetupValidation(Material material)
+    private Material _inspected;
+    private double _nextScan;
+    private List<ParticleSystemRenderer> _particles;
+    private List<MeshRenderer> _meshes;
+
+    private void DrawSetupValidation(Material material)
     {
         using (new EditorGUILayout.VerticalScope("helpbox"))
         {
@@ -376,12 +381,26 @@ public sealed class ParticlesDecalGUI : ShaderGUI
             if (pipelineAsset != null && !pipelineAsset.supportsCameraDepthTexture)
             {
                 EditorGUILayout.HelpBox(
-                    "Decal projection requires Camera Depth Texture. Enable Depth Texture in the active URP Asset or on the Camera.",
+                    "Decals need a valid camera depth texture before transparents. Enable it on the URP asset or camera and check the renderer depth copy timing.",
                     MessageType.Warning);
             }
 
-            List<ParticleSystemRenderer> particleRenderers = FindParticleRenderersUsing(material);
-            List<MeshRenderer> meshRenderers = FindMeshRenderersUsing(material);
+            // Keep searches out of the repaint path. A stale result may be displayed for at
+            // most one second, but an object that changed material is never repaired.
+            if (_inspected != material || _particles == null ||
+                (Event.current.type == EventType.Layout && EditorApplication.timeSinceStartup >= _nextScan))
+            {
+                _inspected = material;
+                _particles = FindParticleRenderersUsing(material);
+                _meshes = FindMeshRenderersUsing(material);
+                _nextScan = EditorApplication.timeSinceStartup + 1.0;
+            }
+            var particleRenderers = _particles;
+            var meshRenderers = _meshes;
+            particleRenderers.RemoveAll(r => !r || !r.enabled || !r.gameObject.activeInHierarchy);
+            meshRenderers.RemoveAll(r => !r || !r.enabled || !r.gameObject.activeInHierarchy);
+            if (particleRenderers.Count > 0 && !material.enableInstancing)
+                EditorGUILayout.HelpBox("Enable GPU Instancing on this material and the Mesh particle renderer.", MessageType.Warning);
             if (particleRenderers.Count == 0 && meshRenderers.Count == 0)
             {
                 EditorGUILayout.HelpBox(
@@ -413,24 +432,24 @@ public sealed class ParticlesDecalGUI : ShaderGUI
                 .ToList();
             if (invalidParticleRenderers.Count == 0 && invalidMeshRenderers.Count == 0)
             {
-                EditorGUILayout.HelpBox("All active decal renderers using this material are configured correctly.", MessageType.Info);
+                EditorGUILayout.HelpBox("Active renderer settings match. Verify a closed cube, particle orientation and camera depth in the rendered frame.", MessageType.Info);
                 return;
             }
 
             if (invalidParticleRenderers.Count > 0)
             {
                 string names = string.Join("\n", invalidParticleRenderers.Select(renderer => "- " + renderer.name));
-                EditorGUILayout.HelpBox("These Particle System Renderers need repair:\n" + names, MessageType.Error);
+                EditorGUILayout.HelpBox("Repair replaces the mesh, alignment and active vertex streams on the listed renderers:\n" + names, MessageType.Error);
                 if (GUILayout.Button("Fix Particle Decal Renderers"))
-                    FixParticleRenderers(invalidParticleRenderers);
+                    FixParticleRenderers(invalidParticleRenderers.Where(r => UsesMaterial(r, material)));
             }
 
             if (invalidMeshRenderers.Count > 0)
             {
                 string names = string.Join("\n", invalidMeshRenderers.Select(renderer => "- " + renderer.name));
-                EditorGUILayout.HelpBox("These MeshRenderers need a centered unit cube:\n" + names, MessageType.Error);
+                EditorGUILayout.HelpBox("Repair replaces the mesh on the following objects with a centered unit cube:\n" + names, MessageType.Error);
                 if (GUILayout.Button("Fix Mesh Decal Renderers"))
-                    FixMeshRenderers(invalidMeshRenderers);
+                    FixMeshRenderers(invalidMeshRenderers.Where(r => UsesMaterial(r, material)));
             }
         }
     }
@@ -494,7 +513,11 @@ public sealed class ParticlesDecalGUI : ShaderGUI
             return false;
 
         Bounds bounds = mesh.bounds;
-        return bounds.center.sqrMagnitude < 0.0001f && (bounds.size - Vector3.one).sqrMagnitude < 0.0001f;
+        // Bounds alone also accept spheres and flat, rotated geometry. The stock projector
+        // uses a single closed, twelve-triangle mesh. Nonstandard geometry needs review.
+        return mesh.subMeshCount == 1 && mesh.GetTopology(0) == MeshTopology.Triangles &&
+            mesh.GetIndexCount(0) == 36 && bounds.center.sqrMagnitude < 0.0001f &&
+            (bounds.size - Vector3.one).sqrMagnitude < 0.0001f;
     }
 
     private static void FixParticleRenderers(IEnumerable<ParticleSystemRenderer> renderers)
@@ -504,10 +527,11 @@ public sealed class ParticlesDecalGUI : ShaderGUI
         {
             Undo.RecordObject(renderer, "Fix Particle Decal Renderer");
             renderer.renderMode = ParticleSystemRenderMode.Mesh;
-            renderer.alignment = ParticleSystemRenderSpace.Local;
+            if (!HasValidProjectionAlignment(renderer)) renderer.alignment = ParticleSystemRenderSpace.Local;
             renderer.mesh = cube;
             renderer.enableGPUInstancing = true;
             renderer.SetActiveVertexStreams(RequiredStreams);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
             EditorUtility.SetDirty(renderer);
         }
     }
@@ -523,6 +547,7 @@ public sealed class ParticlesDecalGUI : ShaderGUI
 
             Undo.RecordObject(meshFilter, "Fix Mesh Decal Renderer");
             meshFilter.sharedMesh = cube;
+            PrefabUtility.RecordPrefabInstancePropertyModifications(meshFilter);
             EditorUtility.SetDirty(meshFilter);
         }
     }

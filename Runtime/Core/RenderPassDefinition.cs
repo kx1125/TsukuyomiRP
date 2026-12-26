@@ -84,6 +84,9 @@ namespace Tsukuyomi.Rendering
         internal Func<PassCameraContext, RenderPassEvent> Stage;
         internal readonly List<(string key, bool optional)> Requirements = new();
         internal readonly List<(PassPlanNode producer, bool optional)> Dependencies = new();
+        // Resolved after every owner has built its nodes. Unlike a named resource, a
+        // contribution may have zero or more independent producers (including repeated nodes).
+        internal Type AfterContributors;
         internal int Order;
         internal ResourceHub Resources;
     }

@@ -235,9 +235,15 @@ namespace Tsukuyomi.Rendering
         {
             _passes.Sort((a, b) => { int stage = a.Event.CompareTo(b.Event); return stage != 0 ? stage : a.Order.CompareTo(b.Order); });
             foreach (var pass in _passes)
+            {
+                if (pass.AfterContributors != null)
+                    foreach (var producer in _passes)
+                        if (producer != pass && pass.AfterContributors.IsInstanceOfType(producer.Pass))
+                            pass.Dependencies.Add((producer, true));
                 foreach (var request in pass.Requirements)
                     if (_providers.TryGetValue(request.key, out var producer)) pass.Dependencies.Add((producer, request.optional));
                     else if (!request.optional) _errors.Add($"{pass.Name} ({pass.Owner}): missing '{request.key}'.");
+            }
             var marks = new Dictionary<PassPlanNode, int>();
             foreach (var pass in _passes) Visit(pass, marks);
             if (Valid) SortPasses();

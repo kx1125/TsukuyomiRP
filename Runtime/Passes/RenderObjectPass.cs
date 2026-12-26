@@ -7,10 +7,11 @@ using UnityEngine.Rendering.Universal;
 
 namespace Tsukuyomi.Rendering
 {
-    [System.Serializable]
+    [System.Serializable, Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     public abstract class RenderObjectPass : RasterPass
     {
-        private static readonly int WorldSpaceCameraPosId = Shader.PropertyToID("_WorldSpaceCameraPos");
+        private readonly Plane[] _planes = new Plane[6];
+        [System.NonSerialized] private bool _warnedDepth;
 
         private readonly List<ShaderTagId> _shaderTagIds = new();
         [System.NonSerialized]
@@ -48,41 +49,37 @@ namespace Tsukuyomi.Rendering
             EnsureShaderTags();
 
             RenderTextureDescriptor cameraDescriptor = context.CameraData.cameraTargetDescriptor;
-            int width = Mathf.Max(1, cameraDescriptor.width);
-            int height = Mathf.Max(1, cameraDescriptor.height);
+            var target = context.RenderGraph.GetRenderTargetInfo(activeColor);
+            bool backBuffer = context.Resources.IsActiveTargetBackBuffer;
+            Rect viewport = backBuffer ? TsukuyomiCameraBridge.PixelRect(context.CameraData)
+                : new Rect(0, 0, target.width, target.height);
             _renderObjectContext ??= new RenderObjectContext();
-            _renderObjectContext.Reset(context.CameraData, width, height);
+            _renderObjectContext.Reset(context.CameraData, viewport);
             if (!Render(_renderObjectContext) || !_renderObjectContext.HasView)
                 return;
 
-            Matrix4x4 renderView = _renderObjectContext.ViewMatrix;
-            Matrix4x4 renderProjection = _renderObjectContext.ProjectionMatrix;
-            Vector3 renderCameraPosition = _renderObjectContext.CameraPosition;
-            Rect renderViewport = _renderObjectContext.Viewport;
-
+            var view = _renderObjectContext.DrawView;
             UniversalRenderingData renderingData = context.FrameData.Get<UniversalRenderingData>();
             bool usesCameraView = _renderObjectContext.UsesCameraView;
             CullingResults cullingResults = renderingData.cullResults;
             TextureHandle depthTexture = context.Resources.ActiveDepth;
             if (usesCameraView)
             {
-                if (!depthTexture.IsValid())
-                    return;
+                if (!depthTexture.IsValid()) return;
             }
             else
             {
-                if (!camera.TryGetCullingParameters(out ScriptableCullingParameters cullingParameters))
+                if (!view.IsValid) return;
+                var viewCamera = context.ResourceHub?.GetObjectCullCamera(this);
+                if (!view.TryCull(camera, context.FrameData.Get<CullContextData>(), CullingMask.value,
+                    UseOcclusionCulling, _planes, out cullingResults, viewCamera)) return;
+                if (!TryDepthDesc(cameraDescriptor, target, out TextureDesc depthDesc))
+                {
+                    if (!_warnedDepth) Debug.LogWarning($"Tsukuyomi: {Name} has no compatible private depth format. Skipping view.");
+                    _warnedDepth = true;
                     return;
-
-                cullingParameters.cullingMatrix = renderProjection * renderView;
-                cullingParameters.origin = renderCameraPosition;
-                cullingParameters.cullingMask = unchecked((uint)CullingMask.value);
-                if (!UseOcclusionCulling)
-                    cullingParameters.cullingOptions &= ~CullingOptions.OcclusionCull;
-
-                CullContextData cullContext = context.FrameData.Get<CullContextData>();
-                cullingResults = cullContext.Cull(ref cullingParameters);
-                depthTexture = context.RenderGraph.CreateTexture(CreateDepthDesc(cameraDescriptor));
+                }
+                depthTexture = context.RenderGraph.CreateTexture(depthDesc);
             }
 
             RendererListHandle opaqueRendererList = default;
@@ -93,8 +90,8 @@ namespace Tsukuyomi.Rendering
                     context,
                     renderingData,
                     cullingResults,
-                    renderView,
-                    renderCameraPosition,
+                    view.View,
+                    view.Position,
                     RenderQueueRange.opaque,
                     SortingCriteria.CommonOpaque);
             }
@@ -105,8 +102,8 @@ namespace Tsukuyomi.Rendering
                     context,
                     renderingData,
                     cullingResults,
-                    renderView,
-                    renderCameraPosition,
+                    view.View,
+                    view.Position,
                     RenderQueueRange.transparent,
                     SortingCriteria.CommonTransparent);
             }
@@ -134,32 +131,40 @@ namespace Tsukuyomi.Rendering
             context.Builder.AllowGlobalStateModification(true);
             context.Builder.AllowPassCulling(false);
 
-            Matrix4x4 cameraView = context.CameraData.GetViewMatrix();
-            Matrix4x4 cameraProjection = context.CameraData.GetProjectionMatrix();
-            Vector3 cameraPosition = context.CameraData.worldSpaceCameraPos;
-            Rect cameraViewport = new(0.0f, 0.0f, width, height);
-
-            context.SetRenderFunc((data, graphContext) =>
+            var data = context.GetOrCreateData<DrawData>();
+            data.Opaque = opaqueRendererList;
+            data.Transparent = transparentRendererList;
+            data.State = new RenderObjectState
             {
-                graphContext.cmd.SetViewport(renderViewport);
-                graphContext.cmd.ClearRenderTarget(true, false, Color.clear);
-                graphContext.cmd.SetViewProjectionMatrices(renderView, renderProjection);
-                graphContext.cmd.SetGlobalVector(WorldSpaceCameraPosId, renderCameraPosition);
-                DrawRendererLists(graphContext, opaqueRendererList, transparentRendererList);
-                graphContext.cmd.SetGlobalVector(WorldSpaceCameraPosId, cameraPosition);
-                graphContext.cmd.SetViewProjectionMatrices(cameraView, cameraProjection);
-                graphContext.cmd.SetViewport(cameraViewport);
+                View = view, RestoreViewport = viewport, Target = activeColor,
+                Camera = context.CameraData, Globals = context.FrameData.Get<UniversalGlobalShaderData>()
+            };
+            context.SetRenderFunc(data, static (draw, graph) =>
+            {
+                bool flipped = draw.State.Begin(graph);
+                DrawRendererLists(graph, draw.Opaque, draw.Transparent);
+                draw.State.End(graph, flipped);
             });
+
+            if (RenderTransparent && this is IRecordedMaskViewProvider provider)
+                provider.Publish(context.FrameData, view, cullingResults, depthTexture, CullingMask.value);
+        }
+
+        private sealed class DrawData
+        {
+            internal RenderObjectState State;
+            internal RendererListHandle Opaque, Transparent;
         }
 
         protected abstract bool Render(RenderObjectContext ctx);
 
         protected virtual void RecordCameraDraw(in RasterPassContext context, RendererListHandle opaque, RendererListHandle transparent)
         {
-            context.SetRenderFunc((data, graphContext) =>
-            {
-                DrawRendererLists(graphContext, opaque, transparent);
-            });
+            var data = context.GetOrCreateData<DrawData>();
+            data.State = default;
+            data.Opaque = opaque;
+            data.Transparent = transparent;
+            context.SetRenderFunc(data, static (draw, graph) => DrawRendererLists(graph, draw.Opaque, draw.Transparent));
         }
 
         protected static void DrawRendererLists(RasterGraphContext context, RendererListHandle opaque, RendererListHandle transparent)
@@ -214,30 +219,40 @@ namespace Tsukuyomi.Rendering
             PopulateShaderTagIds(_shaderTagIds);
         }
 
-        private TextureDesc CreateDepthDesc(RenderTextureDescriptor cameraDescriptor)
+        private static readonly GraphicsFormat[] DepthFormats =
         {
-            RenderTextureDescriptor descriptor = cameraDescriptor;
+            GraphicsFormat.D24_UNorm_S8_UInt, GraphicsFormat.D32_SFloat_S8_UInt,
+            GraphicsFormat.D32_SFloat, GraphicsFormat.D16_UNorm
+        };
+
+        private bool TryDepthDesc(RenderTextureDescriptor descriptor, RenderTargetInfo target, out TextureDesc depth)
+        {
+            descriptor.width = target.width;
+            descriptor.height = target.height;
+            descriptor.volumeDepth = target.volumeDepth;
+            descriptor.msaaSamples = Mathf.Max(1, target.msaaSamples);
             descriptor.graphicsFormat = GraphicsFormat.None;
-            descriptor.depthStencilFormat = GetDepthFormat();
-            descriptor.useMipMap = false;
-            descriptor.autoGenerateMips = false;
-
-            return new TextureDesc(descriptor)
+            descriptor.memoryless = RenderTextureMemoryless.None;
+            descriptor.useMipMap = descriptor.autoGenerateMips = descriptor.enableRandomWrite = false;
+            descriptor.bindMS = false;
+            foreach (var format in DepthFormats)
             {
-                name = DepthTextureName,
-                filterMode = FilterMode.Point,
-                clearBuffer = false,
-                clearColor = Color.clear
-            };
-        }
+                if (!SystemInfo.IsFormatSupported(format, GraphicsFormatUsage.Render)) continue;
+                descriptor.depthStencilFormat = format;
+                if (descriptor.msaaSamples > 1 &&
+                    SystemInfo.GetRenderTextureSupportedMSAASampleCount(descriptor) != descriptor.msaaSamples)
+                    continue;
 
-        private static GraphicsFormat GetDepthFormat()
-        {
-            if (SystemInfo.IsFormatSupported(GraphicsFormat.D24_UNorm_S8_UInt, GraphicsFormatUsage.Render))
-                return GraphicsFormat.D24_UNorm_S8_UInt;
-            if (SystemInfo.IsFormatSupported(GraphicsFormat.D32_SFloat, GraphicsFormatUsage.Render))
-                return GraphicsFormat.D32_SFloat;
-            return GraphicsFormat.D16_UNorm;
+                // A fresh attachment per view. Clear via the graph load action, never clear active color.
+                depth = new TextureDesc(descriptor)
+                {
+                    name = DepthTextureName, filterMode = FilterMode.Point,
+                    clearBuffer = true, clearColor = Color.clear
+                };
+                return true;
+            }
+            depth = default;
+            return false;
         }
     }
 }

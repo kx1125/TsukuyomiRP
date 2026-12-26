@@ -24,7 +24,9 @@ namespace Tsukuyomi.Rendering
             // The reactive mask compares against the fully composited opaque scene, including its outlines.
             plan.Requires(capture, ObjectOutlinePass.ColorBeforeTransparents, optional: true);
             plan.Requires(capture, SceneEffectPass.ColorBeforeTransparents, optional: true);
-            plan.After(plan.AddNative(_masks, RenderPassEvent.BeforeRenderingPostProcessing - 1, () => _manual), capture);
+            var manual = plan.AddNative(_masks, RenderPassEvent.BeforeRenderingPostProcessing - 1, () => _manual);
+            plan.After(manual, capture);
+            manual.AfterContributors = typeof(IRecordedMaskViewProvider);
         }
         public override void PrepareRecording(in PassCameraContext context, ref RenderingData data)
         {

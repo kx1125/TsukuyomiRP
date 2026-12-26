@@ -50,6 +50,36 @@ namespace UnityEngine.Rendering.Universal
         internal static bool TargetFlipped(in RasterGraphContext context, in TextureHandle target)
             => SystemInfo.graphicsUVStartsAtTop && RenderingUtils.IsHandleYFlipped(context, in target);
 
+        internal static Vector2 Jitter(UniversalCameraData camera) => camera.jitter;
+        internal static Rect PixelRect(UniversalCameraData camera) => camera.pixelRect;
+
+        // The matrices and _ProjectionParams live outside the URP global constant buffer.
+        // Set both paths, including inverse GPU projection for depth reconstruction.
+        internal static void BeginObjectView(RasterCommandBuffer cmd, UniversalGlobalShaderData globals,
+            Matrix4x4 view, Matrix4x4 projection, Vector3 eye, float near, float far, bool flipped)
+        {
+            SetViewMatrices(cmd, view, projection, flipped);
+            cmd.SetGlobalVector(ShaderPropertyId.worldSpaceCameraPos, eye);
+            if (!(far > near) || near <= 0f) return;
+            float ratio = far / near;
+            float x = SystemInfo.usesReversedZBuffer ? ratio - 1f : 1f - ratio;
+            float y = SystemInfo.usesReversedZBuffer ? 1f : ratio;
+            var uploader = (GlobalShaderVariablesUploader)globals.Get();
+            uploader._ZBufferParams = new Vector4(x, y, x / far, y / far);
+            uploader.unity_OrthoParams = projection.m33 == 1f
+                ? new Vector4(1f / Mathf.Abs(projection.m00), 1f / Mathf.Abs(projection.m11), 0f, 1f)
+                : Vector4.zero;
+            uploader.PushGlobal(cmd, GlobalShaderVariablesGroup.Base);
+            cmd.SetGlobalVector(ShaderPropertyId.projectionParams, new Vector4(flipped ? -1f : 1f, near, far, 1f / far));
+        }
+
+        internal static void EndObjectView(RasterGraphContext context, UniversalGlobalShaderData globals,
+            UniversalCameraData camera, bool flipped)
+        {
+            ScriptableRenderer.SetupCameraProperties(context, camera, flipped);
+            ((GlobalShaderVariablesUploader)globals.Get()).PushDefaultToGlobal(context.cmd, GlobalShaderVariablesGroup.Base);
+        }
+
         internal static void BeginMirror(RasterCommandBuffer cmd, UniversalGlobalShaderData globals,
             UniversalCameraData camera, Vector3 eye, Vector4 texelSize, bool flipped)
         {
@@ -66,6 +96,9 @@ namespace UnityEngine.Rendering.Universal
         }
 
         internal static void SetMirrorMatrices(RasterCommandBuffer cmd, Matrix4x4 view, Matrix4x4 projection, bool flipped)
+            => SetViewMatrices(cmd, view, projection, flipped);
+
+        private static void SetViewMatrices(RasterCommandBuffer cmd, Matrix4x4 view, Matrix4x4 projection, bool flipped)
         {
             cmd.SetViewProjectionMatrices(view, projection);
             Matrix4x4 inverseView = view.inverse;

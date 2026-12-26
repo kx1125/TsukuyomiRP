@@ -12,11 +12,29 @@ namespace Tsukuyomi.Rendering
         private readonly Dictionary<string, GraphicsBuffer> _persistentBuffers = new();
         private readonly Dictionary<Camera, ResourceHub> _cameras = new();
         private readonly List<Camera> _destroyedCameras = new();
+        private Dictionary<RenderObjectPass, Camera> _objectCullCameras;
         private UniversalCameraData _cameraData;
         private ulong _invocation;
         private List<RTHandle> _retiredTextures;
         private List<GraphicsBuffer> _retiredBuffers;
         private List<Material> _retiredMaterials;
+
+        // Unity 6.7 keys LODGroup selection and fade by the camera in CameraProperties.
+        // This hub is scoped to the source camera. A disabled camera provides a distinct
+        // culling identity per additional view without submitting another camera render.
+        internal Camera GetObjectCullCamera(RenderObjectPass pass)
+        {
+            _objectCullCameras ??= new();
+            if (_objectCullCameras.TryGetValue(pass, out var camera) && camera)
+                return camera;
+            var go = new GameObject("Tsukuyomi Object Cull") { hideFlags = HideFlags.HideAndDontSave };
+            go.SetActive(false);
+            camera = go.AddComponent<Camera>();
+            camera.enabled = false;
+            go.SetActive(true);
+            _objectCullCameras[pass] = camera;
+            return camera;
+        }
 
         internal void BeginCamera(UniversalCameraData data)
         {
@@ -161,6 +179,12 @@ namespace Tsukuyomi.Rendering
                 buffer.Dispose();
 
             _persistentBuffers.Clear();
+            if (_objectCullCameras != null)
+            {
+                foreach (var camera in _objectCullCameras.Values)
+                    if (camera) CoreUtils.Destroy(camera.gameObject);
+                _objectCullCameras.Clear();
+            }
             foreach (ResourceHub cameraResources in _cameras.Values)
                 cameraResources.Dispose();
             _cameras.Clear();

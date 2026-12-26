@@ -9,14 +9,26 @@ using UnityEngine.Rendering.Universal;
 
 namespace Tsukuyomi.Rendering
 {
+    internal struct RecordedMaskView
+    {
+        internal RenderObjectView View;
+        internal CullingResults Culling;
+        internal TextureHandle Depth;
+        internal int Mask;
+    }
+
     internal sealed class TsukuyomiFsr3FrameData : ContextItem
     {
+        internal readonly List<RecordedMaskView> Contributions = new();
+        internal readonly Dictionary<IRecordedMaskViewProvider, RecordedMaskView> Views = new();
         public TextureHandle ColorOpaqueOnly;
         public TextureHandle ReactiveMask;
         public TextureHandle TransparencyAndCompositionMask;
 
         public override void Reset()
         {
+            Contributions.Clear();
+            Views.Clear();
             ColorOpaqueOnly = TextureHandle.nullHandle;
             ReactiveMask = TextureHandle.nullHandle;
             TransparencyAndCompositionMask = TextureHandle.nullHandle;
@@ -67,20 +79,19 @@ namespace Tsukuyomi.Rendering
         }
     }
 
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     internal sealed class TsukuyomiFsr3ManualMaskPass : ScriptableRenderPass
     {
         private static readonly List<ShaderTagId> ShaderTags = new() { new ShaderTagId("TsukuyomiFsr3Mask") };
         private IReadOnlyList<IRenderMaskViewProvider> _providers;
-        private readonly List<RenderMaskView> _views = new();
-        private readonly List<RendererListHandle> _lists = new();
+        private readonly Plane[] _planes = new Plane[6];
 
         private sealed class PassData
         {
-            public RendererListHandle RendererList;
-            public readonly List<RendererListHandle> ViewLists = new();
-            public readonly List<RenderMaskView> Views = new();
-            public Matrix4x4 CameraView, CameraProjection;
+            internal RendererListHandle List;
+            internal RenderObjectState State;
         }
+
         public TsukuyomiFsr3ManualMaskPass() => renderPassEvent = RenderPassEvent.BeforeRenderingPostProcessing - 1;
         public void Configure(IReadOnlyList<IRenderMaskViewProvider> providers) => _providers = providers;
 
@@ -109,82 +120,97 @@ namespace Tsukuyomi.Rendering
             maskDesc.name = "_TsukuyomiFsr3TransparencyAndCompositionMask";
             TextureHandle composition = renderGraph.CreateTexture(maskDesc);
 
-            _views.Clear(); _lists.Clear();
+            var fsr = frameData.GetOrCreate<TsukuyomiFsr3FrameData>();
+            TextureHandle worldDepth = resources.activeDepthTexture;
+            if (!Compatible(renderGraph, worldDepth, cameraColor)) worldDepth = default;
+            var viewport = new Rect(0, 0, maskDesc.width, maskDesc.height);
+            var globals = frameData.Get<UniversalGlobalShaderData>();
+            var world = new RenderObjectView(cameraData.GetViewMatrix(), cameraData.GetProjectionMatrix(),
+                cameraData.worldSpaceCameraPos, viewport);
+
+            // Determine ownership before drawing. Only successful contributions exclude their
+            // layers from the default view. The values below are local to the current graph.
+            var views = fsr.Contributions;
+            views.Clear();
             int customMask = 0;
             if (_providers != null)
-                foreach (var provider in _providers)
-                    if (provider.TryGetMaskView(cameraData, out var view)
-                        && TryCreateViewRendererList(renderGraph, frameData, renderingData, cameraData, lightData, view, out var list))
-                    { _views.Add(view); _lists.Add(list); customMask |= view.LayerMask; }
-            DrawingSettings drawingSettings = CreateDrawingSettings(renderingData, cameraData, lightData, cameraData.GetViewMatrix());
-            FilteringSettings filteringSettings = new(RenderQueueRange.transparent, ~customMask);
-            RendererListHandle rendererList = renderGraph.CreateRendererList(new RendererListParams(renderingData.cullResults, drawingSettings, filteringSettings));
-
-            using (IRasterRenderGraphBuilder builder = renderGraph.AddRasterRenderPass<PassData>("Tsukuyomi FSR3 Manual Masks", out PassData passData))
             {
-                passData.RendererList = rendererList;
-                passData.ViewLists.Clear(); passData.Views.Clear();
-                passData.ViewLists.AddRange(_lists); passData.Views.AddRange(_views);
-                passData.CameraView = cameraData.GetViewMatrix();
-                passData.CameraProjection = cameraData.GetProjectionMatrix();
-                builder.SetRenderAttachment(reactive, 0, AccessFlags.Write);
-                builder.SetRenderAttachment(composition, 1, AccessFlags.Write);
-                if (resources.activeDepthTexture.IsValid())
-                    builder.SetRenderAttachmentDepth(resources.activeDepthTexture, AccessFlags.Read);
-                builder.UseRendererList(rendererList);
-                foreach (var list in _lists) builder.UseRendererList(list);
-                if (_lists.Count != 0) builder.AllowGlobalStateModification(true);
-                builder.SetRenderFunc(static (PassData data, RasterGraphContext context) =>
+                foreach (var provider in _providers)
                 {
-                    context.cmd.DrawRendererList(data.RendererList);
-                    for (int i = 0; i < data.ViewLists.Count; i++)
+                    RecordedMaskView item;
+                    if (provider is IRecordedMaskViewProvider recorded)
                     {
-                        context.cmd.SetViewProjectionMatrices(data.Views[i].View, data.Views[i].Projection);
-                        context.cmd.DrawRendererList(data.ViewLists[i]);
+                        if (!fsr.Views.TryGetValue(recorded, out item) ||
+                            !Compatible(renderGraph, item.Depth, cameraColor)) continue;
                     }
-                    if (data.ViewLists.Count != 0) context.cmd.SetViewProjectionMatrices(data.CameraView, data.CameraProjection);
-                });
+                    else
+                    {
+                        // Legacy providers have no depth attachment. Preserve their original
+                        // world depth behavior, but use the custom eye and planes when culling.
+                        if (!provider.TryGetMaskView(cameraData, out var description)) continue;
+                        var view = new RenderObjectView(description.View, description.Projection,
+                            description.View.inverse.GetColumn(3), viewport);
+                        if (!view.TryCull(cameraData.camera, frameData.Get<CullContextData>(), description.LayerMask,
+                            description.UseOcclusionCulling, _planes, out var culled)) continue;
+                        item = new RecordedMaskView { View = view, Depth = worldDepth, Culling = culled, Mask = description.LayerMask };
+                    }
+                    views.Add(item);
+                    customMask |= item.Mask;
+                }
             }
 
-            TsukuyomiFsr3FrameData fsrData = frameData.GetOrCreate<TsukuyomiFsr3FrameData>();
-            fsrData.ReactiveMask = reactive;
-            fsrData.TransparencyAndCompositionMask = composition;
+            // The first use clears the two R8 targets. Each later pass loads them and blends
+            // using the material's mask pass with the corresponding read-only depth attachment.
+            Draw(renderGraph, renderingData, cameraData, lightData, globals, world, renderingData.cullResults,
+                ~customMask, worldDepth, reactive, composition, viewport, false);
+            foreach (var item in views)
+                Draw(renderGraph, renderingData, cameraData, lightData, globals, item.View, item.Culling,
+                    item.Mask, item.Depth, reactive, composition, viewport, true);
+
+            fsr.ReactiveMask = reactive;
+            fsr.TransparencyAndCompositionMask = composition;
         }
 
-        private static DrawingSettings CreateDrawingSettings(
-            UniversalRenderingData renderingData,
-            UniversalCameraData cameraData,
-            UniversalLightData lightData,
-            Matrix4x4 viewMatrix)
+        private static bool Compatible(RenderGraph graph, TextureHandle depth, TextureHandle color)
         {
-            DrawingSettings settings = RenderingUtils.CreateDrawingSettings(
-                ShaderTags,
-                renderingData,
-                cameraData,
-                lightData,
-                SortingCriteria.CommonTransparent);
-            SortingSettings sorting = settings.sortingSettings;
-            sorting.criteria = SortingCriteria.CommonTransparent;
-            sorting.worldToCameraMatrix = viewMatrix;
-            sorting.cameraPosition = cameraData.worldSpaceCameraPos;
-            settings.sortingSettings = sorting;
-            return settings;
+            if (!depth.IsValid()) return false;
+            var a = graph.GetRenderTargetInfo(depth);
+            var b = graph.GetRenderTargetInfo(color);
+            return a.msaaSamples == 1 && a.width == b.width && a.height == b.height && a.volumeDepth == b.volumeDepth;
         }
 
-        private static bool TryCreateViewRendererList(RenderGraph graph, ContextContainer frame,
-            UniversalRenderingData renderingData, UniversalCameraData cameraData, UniversalLightData lightData,
-            RenderMaskView view, out RendererListHandle rendererList)
+        private static void Draw(RenderGraph graph, UniversalRenderingData rendering, UniversalCameraData camera,
+            UniversalLightData lights, UniversalGlobalShaderData globals, in RenderObjectView view,
+            CullingResults culling, int mask, TextureHandle depth, TextureHandle reactive,
+            TextureHandle composition, Rect viewport, bool custom)
         {
-            rendererList = default;
-            if (!cameraData.camera.TryGetCullingParameters(out ScriptableCullingParameters culling)) return false;
-            culling.cullingMatrix = view.Projection * view.View;
-            culling.origin = cameraData.camera.transform.position;
-            culling.cullingMask = unchecked((uint)view.LayerMask);
-            if (!view.UseOcclusionCulling) culling.cullingOptions &= ~CullingOptions.OcclusionCull;
-            var results = frame.Get<CullContextData>().Cull(ref culling);
-            var drawing = CreateDrawingSettings(renderingData, cameraData, lightData, view.View);
-            rendererList = graph.CreateRendererList(new RendererListParams(results, drawing, new FilteringSettings(RenderQueueRange.transparent, view.LayerMask)));
-            return true;
+            var drawing = RenderingUtils.CreateDrawingSettings(ShaderTags, rendering, camera, lights, SortingCriteria.CommonTransparent);
+            var sorting = drawing.sortingSettings;
+            sorting.worldToCameraMatrix = view.View;
+            sorting.cameraPosition = view.Position;
+            drawing.sortingSettings = sorting;
+            var filter = new FilteringSettings(RenderQueueRange.transparent, mask);
+            var list = graph.CreateRendererList(new RendererListParams(culling, drawing, filter));
+            using var builder = graph.AddRasterRenderPass<PassData>(
+                custom ? "Tsukuyomi FSR3 View Masks" : "Tsukuyomi FSR3 Manual Masks", out var data);
+            data.List = list;
+            data.State = custom ? new RenderObjectState
+            {
+                Camera = camera, Globals = globals, View = view, RestoreViewport = viewport, Target = reactive
+            } : default;
+            var access = custom ? AccessFlags.ReadWrite : AccessFlags.Write;
+            builder.SetRenderAttachment(reactive, 0, access);
+            builder.SetRenderAttachment(composition, 1, access);
+            if (depth.IsValid()) builder.SetRenderAttachmentDepth(depth, AccessFlags.Read);
+            builder.UseRendererList(list);
+            if (custom) builder.AllowGlobalStateModification(true);
+            builder.SetRenderFunc(static (PassData pass, RasterGraphContext context) =>
+            {
+                bool change = pass.State.Camera != null;
+                bool flipped = change && pass.State.Begin(context);
+                context.cmd.DrawRendererList(pass.List);
+                if (change) pass.State.End(context, flipped);
+            });
         }
     }
 }

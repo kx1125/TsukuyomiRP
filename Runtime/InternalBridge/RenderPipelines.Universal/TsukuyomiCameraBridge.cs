@@ -125,7 +125,6 @@ namespace UnityEngine.Rendering.Universal
             data.Globals = frame.Get<UniversalGlobalShaderData>();
             data.Target = target;
             builder.AllowGlobalStateModification(true);
-            builder.AllowPassCulling(false);
             builder.SetRenderFunc(static (RestoreData pass, RasterGraphContext context) =>
             {
                 // UV origin is metadata. The target may be a backbuffer and must never be sampled here.

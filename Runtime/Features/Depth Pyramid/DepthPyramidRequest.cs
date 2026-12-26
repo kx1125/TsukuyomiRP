@@ -22,13 +22,13 @@ namespace Tsukuyomi.Rendering
         public override int GetHashCode() => HashCode.Combine((int)Source, (int)GenerationEvent, (int)Format, CheckerboardMipCount);
         internal bool Supported => Source == BuiltinTexture.CameraDepthTexture
             && GenerationEvent == RenderPassEvent.AfterRenderingPrePasses && Format == GraphicsFormat.R32_SFloat
-            && CheckerboardMipCount == 0 && MipCount > 0 && MipCount <= 15;
+            && CheckerboardMipCount == 0 && MipCount > 0 && MipCount <= TsukuyomiDepthPyramidResources.MaxMipCount;
     }
 
     public static class DepthPyramidRequirements
     {
         public static void RequireDepthPyramid(this ResourceRequirementCollector collector)
-            => collector.Require(new DepthPyramidRequest(15));
+            => collector.Require(new DepthPyramidRequest(TsukuyomiDepthPyramidResources.MaxMipCount));
         public static void RequireDepthPyramid(this ResourceRequirementCollector collector, in DepthPyramidRequest request)
             => collector.Require(request);
     }

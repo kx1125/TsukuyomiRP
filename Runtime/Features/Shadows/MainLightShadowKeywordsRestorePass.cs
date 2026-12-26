@@ -1,6 +1,5 @@
 using UnityEngine;
 using UnityEngine.Rendering;
-using UnityEngine.Rendering.RenderGraphModule;
 using UnityEngine.Rendering.Universal;
 
 namespace Tsukuyomi.Rendering
@@ -47,7 +46,6 @@ namespace Tsukuyomi.Rendering
 
             passData.ShadowData = context.FrameData.Get<UniversalShadowData>();
             passData.Composition = Composition;
-            context.Builder.AllowPassCulling(false);
             context.Builder.AllowGlobalStateModification(true);
             if (Composition)
             {

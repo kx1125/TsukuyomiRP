@@ -18,8 +18,6 @@ half TsukuyomiPow5(half x)
 
 half3 TsukuyomiDiffuseGGXRoughNoPI(half3 diffuseColor, half perceptualRoughness, half NoV, half NoL, half VoH, half NoH)
 {
-    NoV = saturate(NoV);
-    NoL = saturate(NoL);
     VoH = saturate(VoH);
     NoH = saturate(NoH);
 

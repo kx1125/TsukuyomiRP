@@ -23,7 +23,7 @@ namespace Tsukuyomi.Rendering
         private Hash128 _normalDescriptorKey;
         private Hash128 _gi0DescriptorKey;
         private Hash128 _gi1DescriptorKey;
-        private bool _allocated;
+        private bool _initialized;
         private HistoryContinuity _continuity;
         private int _settingsSignature;
         private Matrix4x4 _currentViewProjection = Matrix4x4.identity;
@@ -41,46 +41,36 @@ namespace Tsukuyomi.Rendering
         }
 
         public bool Update(
-            ref RenderTextureDescriptor cameraDescriptor,
+            in RenderTextureDescriptor cameraDescriptor,
             int traceWidth,
             int traceHeight,
             int secondWidth,
             int secondHeight,
-            int settingsSignature,
+            in TsukuyomiScreenSpaceGlobalIlluminationResolvedSettings settings,
             Matrix4x4 currentViewProjection,
             Vector2 currentJitterUv,
             UnityEngine.Rendering.Universal.UniversalCameraData cameraData)
         {
-            bool consecutive = _continuity.Advance(cameraData) && _allocated
+            int settingsSignature = settings.HistorySignature;
+            bool consecutive = _continuity.Advance(cameraData) && _initialized
                 && _settingsSignature == settingsSignature;
 
-            RenderTextureDescriptor normalDescriptor = CreateDescriptor(
-                ref cameraDescriptor,
-                cameraDescriptor.width,
-                cameraDescriptor.height,
-                GraphicsFormat.R16G16B16A16_SFloat);
-            RenderTextureDescriptor gi0Descriptor = CreateDescriptor(
-                ref cameraDescriptor,
-                traceWidth,
-                traceHeight,
-                GraphicsFormat.R16G16B16A16_SFloat);
-            RenderTextureDescriptor gi1Descriptor = CreateDescriptor(
-                ref cameraDescriptor,
-                secondWidth,
-                secondHeight,
-                GraphicsFormat.R16G16B16A16_SFloat);
+            // Reprojection still needs jitter continuity when no denoiser runs.
+            bool reallocated = UpdateBuffer(settings.Denoise, _normalId, ref _normalDescriptorKey,
+                cameraDescriptor, cameraDescriptor.width, cameraDescriptor.height, FilterMode.Point, "Tsukuyomi SSGI Normal History");
+            reallocated |= UpdateBuffer(settings.Denoise, _gi0Id, ref _gi0DescriptorKey,
+                cameraDescriptor, traceWidth, traceHeight, FilterMode.Bilinear, "Tsukuyomi SSGI History 0");
+            reallocated |= UpdateBuffer(settings.Denoise && settings.SecondDenoiser, _gi1Id, ref _gi1DescriptorKey,
+                cameraDescriptor, secondWidth, secondHeight, FilterMode.Bilinear, "Tsukuyomi SSGI History 1");
 
-            bool reallocated = EnsureAllocated(_normalId, ref _normalDescriptorKey, ref normalDescriptor, FilterMode.Point, "Tsukuyomi SSGI Normal History")
-                | EnsureAllocated(_gi0Id, ref _gi0DescriptorKey, ref gi0Descriptor, FilterMode.Bilinear, "Tsukuyomi SSGI History 0")
-                | EnsureAllocated(_gi1Id, ref _gi1DescriptorKey, ref gi1Descriptor, FilterMode.Bilinear, "Tsukuyomi SSGI History 1");
-
-            PreviousViewProjection = consecutive && !reallocated ? _currentViewProjection : currentViewProjection;
-            PreviousJitterUv = consecutive && !reallocated ? _currentJitterUv : currentJitterUv;
+            bool valid = consecutive && !reallocated;
+            PreviousViewProjection = valid ? _currentViewProjection : currentViewProjection;
+            PreviousJitterUv = valid ? _currentJitterUv : currentJitterUv;
             _currentViewProjection = currentViewProjection;
             _currentJitterUv = currentJitterUv;
             _settingsSignature = settingsSignature;
-            _allocated = true;
-            return consecutive && !reallocated;
+            _initialized = true;
+            return valid;
         }
 
         public RTHandle GetPreviousNormal() => GetPreviousFrameRT(_normalId);
@@ -98,7 +88,7 @@ namespace Tsukuyomi.Rendering
             _normalDescriptorKey = default;
             _gi0DescriptorKey = default;
             _gi1DescriptorKey = default;
-            _allocated = false;
+            _initialized = false;
             _continuity = default;
             _settingsSignature = 0;
             _currentViewProjection = Matrix4x4.identity;
@@ -107,8 +97,18 @@ namespace Tsukuyomi.Rendering
             PreviousJitterUv = Vector2.zero;
         }
 
-        private static RenderTextureDescriptor CreateDescriptor(
-            ref RenderTextureDescriptor cameraDescriptor, int width, int height, GraphicsFormat format)
-            => TextureDescriptors.HistoryColor(cameraDescriptor, width, height, format);
+        private bool UpdateBuffer(bool needed, int id, ref Hash128 key, in RenderTextureDescriptor camera,
+            int width, int height, FilterMode filterMode, string name)
+        {
+            if (!needed)
+            {
+                if (GetCurrentFrameRT(id) != null) ReleaseHistoryFrameRT(id);
+                key = default;
+                return false;
+            }
+
+            var descriptor = TextureDescriptors.HistoryColor(camera, width, height, GraphicsFormat.R16G16B16A16_SFloat);
+            return EnsureAllocated(id, ref key, ref descriptor, filterMode, name);
+        }
     }
 }

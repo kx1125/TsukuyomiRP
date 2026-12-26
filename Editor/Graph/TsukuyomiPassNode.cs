@@ -3,7 +3,6 @@ using UnityEngine;
 using UnityEngine.UIElements;
 using System;
 using System.Reflection;
-using Tsukuyomi.Rendering;
 
 namespace Tsukuyomi.Rendering.Editor
 {

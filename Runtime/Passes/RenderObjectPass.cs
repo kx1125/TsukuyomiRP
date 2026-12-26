@@ -129,7 +129,6 @@ namespace Tsukuyomi.Rendering
                 context.Builder.UseTexture(resourceData.additionalShadowsTexture, AccessFlags.Read);
 
             context.Builder.AllowGlobalStateModification(true);
-            context.Builder.AllowPassCulling(false);
 
             var data = context.GetOrCreateData<DrawData>();
             data.Opaque = opaqueRendererList;

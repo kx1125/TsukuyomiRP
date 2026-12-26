@@ -11,15 +11,6 @@ namespace Tsukuyomi.Rendering.Editor
             return AssetDatabase.LoadAssetAtPath<TsukuyomiRenderPipelineResources>(TsukuyomiRenderPipelineResourcesProvider.DefaultResourceAssetPath);
         }
 
-        internal static bool IsDefaultResourcesPreloaded()
-        {
-            TsukuyomiRenderPipelineResources resources = LoadDefaultResources();
-            if (resources == null)
-                return false;
-
-            return IsResourcesPreloaded(resources);
-        }
-
         internal static TsukuyomiRenderPipelineResources GetPreloadedResources()
         {
             Object[] preloadedAssets = PlayerSettings.GetPreloadedAssets();
@@ -45,18 +36,6 @@ namespace Tsukuyomi.Rendering.Editor
             }
 
             return false;
-        }
-
-        internal static void RegisterDefaultResources()
-        {
-            TsukuyomiRenderPipelineResources resources = LoadDefaultResources();
-            if (resources == null)
-            {
-                Debug.LogError($"Could not find Tsukuyomi RP default resources at '{TsukuyomiRenderPipelineResourcesProvider.DefaultResourceAssetPath}'.");
-                return;
-            }
-
-            RegisterResources(resources);
         }
 
         internal static void RegisterResources(TsukuyomiRenderPipelineResources resources)

@@ -1,6 +1,4 @@
 using Tsukuyomi.Rendering;
-using UnityEditor.Rendering;
-using UnityEngine;
 
 namespace UnityEditor.Rendering.Tsukuyomi
 {

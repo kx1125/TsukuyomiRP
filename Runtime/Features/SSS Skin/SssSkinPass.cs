@@ -631,8 +631,8 @@ namespace Tsukuyomi.Rendering
         private static RenderTextureDescriptor CreateLightingDescriptor(RenderTextureDescriptor baseDescriptor, int qualityDivisor, bool highPrecision)
         {
             RenderTextureDescriptor descriptor = baseDescriptor;
-            descriptor.width = Mathf.Max(1, descriptor.width / Mathf.Max(1, qualityDivisor));
-            descriptor.height = Mathf.Max(1, descriptor.height / Mathf.Max(1, qualityDivisor));
+            descriptor.width = Mathf.Max(1, descriptor.width / qualityDivisor);
+            descriptor.height = Mathf.Max(1, descriptor.height / qualityDivisor);
             descriptor.depthStencilFormat = GraphicsFormat.None;
             descriptor.graphicsFormat = GetLightingFormat(highPrecision);
             return descriptor;

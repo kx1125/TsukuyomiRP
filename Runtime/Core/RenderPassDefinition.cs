@@ -94,32 +94,30 @@ namespace Tsukuyomi.Rendering
     public sealed class PassPlanBuilder
     {
         private readonly PassSession _session;
-        internal readonly string Owner;
-        internal readonly ResourceHub Resources;
-        internal readonly IRenderPassRuntime Runtime;
-        internal PassPlanBuilder(PassSession session, string owner, ResourceHub resources, IRenderPassRuntime runtime)
-        { _session = session; Owner = owner; Resources = resources; Runtime = runtime; }
+        private readonly PassSession.Owner _owner;
+        internal PassPlanBuilder(PassSession session, PassSession.Owner owner)
+        { _session = session; _owner = owner; }
 
         public PassPlanNode Add(RenderPassBase pass, RenderPassEvent stage, Func<bool> active = null,
             Func<PassCameraContext, RenderPassEvent> resolveStage = null)
-            => _session.Add(this, pass, null, stage, active, resolveStage);
+            => _session.Add(_owner, pass, null, stage, active, resolveStage);
 
         public PassPlanNode AddNative(ScriptableRenderPass pass, RenderPassEvent stage, Func<bool> active = null,
             Func<PassCameraContext, RenderPassEvent> resolveStage = null)
-            => _session.Add(this, null, pass, stage, active, resolveStage);
+            => _session.Add(_owner, null, pass, stage, active, resolveStage);
 
         public void Provides(PassPlanNode pass, string capability) => _session.Provide(capability, pass);
         public void Requires(PassPlanNode pass, string capability, bool optional = false)
             => pass.Requirements.Add((capability, optional));
         public void After(PassPlanNode pass, PassPlanNode producer, bool optional = false)
             => pass.Dependencies.Add((producer, optional));
-        public void PrepareAfter<T>() where T : class => _session.PrepareAfter(Runtime, typeof(T));
+        public void PrepareAfter<T>() where T : class => _owner.PrepareAfter.Add(typeof(T));
 
         /// <summary>The key includes the provider's format/layout/stage variant. Consumers share one owner.</summary>
         public T Service<T>(string key, Func<T> factory) where T : class, IRenderPassService
-            => _session.Service(key, factory, Owner);
+            => _session.Service(key, factory, _owner);
 
-        public RenderPassBase PreviousDefinition => _session.PreviousDefinition(Owner);
+        public RenderPassBase PreviousDefinition => _session.PreviousDefinition(_owner.Id);
         public static RenderPassEvent EventFor(InjectionPoint point) => point switch
         {
             InjectionPoint.BeforeRendering => RenderPassEvent.BeforeRendering,

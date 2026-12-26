@@ -57,7 +57,6 @@ namespace Tsukuyomi.Rendering
                 using var builder = graph.AddRasterRenderPass<CleanupData>("Tsukuyomi Release Planar Globals", out _);
                 ResetTextures(graph, builder);
                 builder.AllowGlobalStateModification(true);
-                builder.AllowPassCulling(false);
                 builder.SetRenderFunc(static (CleanupData _, RasterGraphContext ctx) =>
                 {
                     ctx.cmd.SetGlobalInt(EnabledId, 0);
@@ -300,7 +299,6 @@ namespace Tsukuyomi.Rendering
             context.Builder.UseRendererList(skyboxRendererList);
             if (passData.DrawGeometry) context.Builder.UseRendererList(rendererList);
             context.Builder.AllowGlobalStateModification(true);
-            context.Builder.AllowPassCulling(false);
             context.Builder.SetGlobalTextureAfterPass(reflectionColor, TextureId);
             context.Builder.SetGlobalTextureAfterPass(reflectionColor, LegacyCorrectTextureId);
             context.Builder.SetGlobalTextureAfterPass(reflectionColor, LegacyMisspelledTextureId);
@@ -358,7 +356,6 @@ namespace Tsukuyomi.Rendering
         private static void RecordClear(in RasterPassContext context)
         {
             context.Builder.AllowGlobalStateModification(true);
-            context.Builder.AllowPassCulling(false);
             ResetTextures(context.RenderGraph, context.Builder);
             context.SetRenderFunc(static (data, graphContext) =>
             {

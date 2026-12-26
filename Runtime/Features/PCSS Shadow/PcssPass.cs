@@ -311,14 +311,13 @@ namespace Tsukuyomi.Rendering
             if (!enablePcss && !enablePerObjectShadows && !contactShadowMap.IsValid()) return;
 
             var descriptor = context.CameraData.cameraTargetDescriptor;
-            var settings = TsukuyomiPcssSettings.FromResolved(_settings).WithCameraDescriptor(descriptor);
+            var penumbraDesc = CreatePenumbraDescriptor(descriptor, _settings.PenumbraMaskScale);
             var screenDesc = CreateScreenShadowDescriptor(descriptor);
             TextureHandle penumbraMask = TextureHandle.nullHandle, penumbraBlurTemp = TextureHandle.nullHandle;
             if (enablePcss)
             {
                 var atlas = context.RenderGraph.GetTextureDesc(mainShadowsTexture);
                 passData.MainAtlasSize = new Vector4(1f / Mathf.Max(1, atlas.width), 1f / Mathf.Max(1, atlas.height), atlas.width, atlas.height);
-                var penumbraDesc = CreatePenumbraDescriptor(descriptor, settings.PenumbraMaskScale);
                 penumbraMask = UniversalRenderer.CreateRenderGraphTexture(context.RenderGraph, penumbraDesc, "_TsukuyomiPenumbraMaskTex", false, FilterMode.Bilinear);
                 penumbraBlurTemp = UniversalRenderer.CreateRenderGraphTexture(context.RenderGraph, penumbraDesc, "_TsukuyomiPenumbraMaskBlurTempTex", false, FilterMode.Bilinear);
                 context.Builder.UseTexture(penumbraMask, AccessFlags.ReadWrite);
@@ -350,7 +349,7 @@ namespace Tsukuyomi.Rendering
             context.Builder.SetGlobalTextureAfterPass(screenShadow, ScreenSpaceShadowmapTextureId);
 
             passData.UseMainLightShadow = useMainLightShadow;
-            passData.Settings = settings;
+            passData.Settings = new TsukuyomiPcssSettings(_settings, descriptor, penumbraDesc);
             passData.PenumbraMask = penumbraMask;
             passData.PenumbraBlurTemp = penumbraBlurTemp;
             passData.ScreenShadow = screenShadow;
@@ -377,13 +376,12 @@ namespace Tsukuyomi.Rendering
                 if (state.ShadowRampIntensity > 0f)
                     graphContext.cmd.SetGlobalTexture(ShadowRampId, new RenderTargetIdentifier(state.ShadowRamp));
                 graphContext.cmd.SetGlobalFloat(EnablePcssId, state.EnablePcss ? 1f : 0f);
+                SetCommonGlobals(graphContext.cmd, state.Settings);
                 if (state.EnablePcss)
                 {
                     graphContext.cmd.SetGlobalVector(MainAtlasSizeId, state.MainAtlasSize);
                     using (new ProfilingScope(graphContext.cmd, _pcssPenumbraSampler))
                     {
-                        SetCommonGlobals(graphContext, state.Settings, state.CameraDepthTexture, state.CameraData);
-
                         graphContext.cmd.SetRenderTarget(state.PenumbraMask, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
                         graphContext.cmd.SetViewport(state.Settings.PenumbraMaskViewport);
                         Blitter.BlitTexture(cmd, Vector2.one, state.Material, PenumbraMaskPass);
@@ -399,44 +397,29 @@ namespace Tsukuyomi.Rendering
                         graphContext.cmd.SetRenderTarget(state.PenumbraMask, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
                         graphContext.cmd.SetViewport(state.Settings.PenumbraMaskViewport);
                         Blitter.BlitTexture(graphContext.cmd, state.PenumbraBlurTemp, Vector2.one, state.Material, BlurVerticalPass);
-
-                        graphContext.cmd.SetGlobalTexture(PenumbraMaskTexId, state.PenumbraMask);
                     }
                 }
 
                 using (new ProfilingScope(graphContext.cmd, _screenSpaceShadowSampler))
                 {
-                    SetCommonGlobals(graphContext, state.Settings, state.CameraDepthTexture, state.CameraData);
                     graphContext.cmd.SetKeyword(ContactShadowsKeyword, state.EnableContactShadows);
                     graphContext.cmd.SetGlobalFloat(EnableMainLightShadowId, state.UseMainLightShadow ? 1.0f : 0.0f);
 
                     if (state.EnablePcss)
-                    {
                         graphContext.cmd.SetGlobalTexture(PenumbraMaskTexId, state.PenumbraMask);
-                        if (state.EnableContactShadows)
-                            graphContext.cmd.SetGlobalTexture(ContactShadowMapId, state.ContactShadowMap);
-
-                        graphContext.cmd.SetRenderTarget(state.ScreenShadow, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
-                        graphContext.cmd.SetViewport(state.Settings.ColorAttachmentViewport);
-                        Blitter.BlitTexture(cmd, Vector2.one, state.Material, ScreenSpaceShadowPass);
-                    }
-                    else
+                    else if (state.UseOfficialScreenSpaceShadows)
                     {
-                        if (state.UseOfficialScreenSpaceShadows)
-                        {
-                            graphContext.cmd.SetRenderTarget(state.BaseScreenShadow, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
-                            graphContext.cmd.SetViewport(state.Settings.ColorAttachmentViewport);
-                            Blitter.BlitTexture(cmd, Vector2.one, state.ScreenSpaceShadowsMaterial, 0);
-                            graphContext.cmd.SetGlobalTexture(BaseScreenSpaceShadowmapTextureId, state.BaseScreenShadow);
-                        }
-
-                        if (state.EnableContactShadows)
-                            graphContext.cmd.SetGlobalTexture(ContactShadowMapId, state.ContactShadowMap);
-
-                        graphContext.cmd.SetRenderTarget(state.ScreenShadow, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
+                        graphContext.cmd.SetRenderTarget(state.BaseScreenShadow, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
                         graphContext.cmd.SetViewport(state.Settings.ColorAttachmentViewport);
-                        Blitter.BlitTexture(cmd, Vector2.one, state.Material, ContactShadowCompositePass);
+                        Blitter.BlitTexture(cmd, Vector2.one, state.ScreenSpaceShadowsMaterial, 0);
+                        graphContext.cmd.SetGlobalTexture(BaseScreenSpaceShadowmapTextureId, state.BaseScreenShadow);
                     }
+                    if (state.EnableContactShadows)
+                        graphContext.cmd.SetGlobalTexture(ContactShadowMapId, state.ContactShadowMap);
+
+                    graphContext.cmd.SetRenderTarget(state.ScreenShadow, RenderBufferLoadAction.DontCare, RenderBufferStoreAction.Store);
+                    graphContext.cmd.SetViewport(state.Settings.ColorAttachmentViewport);
+                    Blitter.BlitTexture(cmd, Vector2.one, state.Material, state.EnablePcss ? ScreenSpaceShadowPass : ContactShadowCompositePass);
 
                     graphContext.cmd.SetKeyword(ContactShadowsKeyword, false);
                     graphContext.cmd.SetKeyword(MainLightShadowsKeyword, false);
@@ -461,8 +444,9 @@ namespace Tsukuyomi.Rendering
 
         private static RenderTextureDescriptor CreatePenumbraDescriptor(RenderTextureDescriptor cameraDescriptor, int maskScale)
         {
-            cameraDescriptor.width = Mathf.Max(1, cameraDescriptor.width / Mathf.Max(1, maskScale));
-            cameraDescriptor.height = Mathf.Max(1, cameraDescriptor.height / Mathf.Max(1, maskScale));
+            maskScale = Mathf.Clamp(maskScale, 1, 32);
+            cameraDescriptor.width = Mathf.Max(1, cameraDescriptor.width / maskScale);
+            cameraDescriptor.height = Mathf.Max(1, cameraDescriptor.height / maskScale);
             cameraDescriptor.depthStencilFormat = GraphicsFormat.None;
             cameraDescriptor.msaaSamples = 1;
             cameraDescriptor.graphicsFormat = GraphicsFormat.R8_UNorm;
@@ -472,19 +456,10 @@ namespace Tsukuyomi.Rendering
             return cameraDescriptor;
         }
 
-        private static void SetCommonGlobals(
-            UnsafeGraphContext context,
-            TsukuyomiPcssSettings settings,
-            TextureHandle cameraDepthTexture,
-            UniversalCameraData cameraData)
+        private static void SetCommonGlobals(UnsafeCommandBuffer cmd, in TsukuyomiPcssSettings settings)
         {
-            SetPcssSettings(context.cmd, settings);
-            context.cmd.SetGlobalVector(PenumbraMaskTexelSizeId, settings.PenumbraMaskTexelSize);
-            context.cmd.SetGlobalVector(ColorAttachmentTexelSizeId, settings.ColorAttachmentTexelSize);
-        }
-
-        private static void SetPcssSettings(UnsafeCommandBuffer cmd, TsukuyomiPcssSettings settings)
-        {
+            cmd.SetGlobalVector(PenumbraMaskTexelSizeId, settings.PenumbraMaskTexelSize);
+            cmd.SetGlobalVector(ColorAttachmentTexelSizeId, settings.ColorAttachmentTexelSize);
             cmd.SetGlobalFloat(FindBlockerSampleCountId, settings.FindBlockerSampleCount);
             cmd.SetGlobalFloat(PcfSampleCountId, settings.PcfSampleCount);
             cmd.SetGlobalFloat(AngularDiameterId, settings.AngularDiameter);
@@ -509,9 +484,9 @@ namespace Tsukuyomi.Rendering
             public readonly Vector4 ColorAttachmentTexelSize;
             public readonly Rect PenumbraMaskViewport;
             public readonly Rect ColorAttachmentViewport;
-            public readonly int PenumbraMaskScale;
 
-            private TsukuyomiPcssSettings(TsukuyomiPcssResolvedSettings settings)
+            public TsukuyomiPcssSettings(in TsukuyomiPcssResolvedSettings settings,
+                in RenderTextureDescriptor cameraDescriptor, in RenderTextureDescriptor penumbraDescriptor)
             {
                 FindBlockerSampleCount = Mathf.Clamp(settings.FindBlockerSampleCount, 1, 64);
                 PcfSampleCount = Mathf.Clamp(settings.PcfSampleCount, 1, 64);
@@ -521,41 +496,13 @@ namespace Tsukuyomi.Rendering
                 MaxPenumbraSize = Mathf.Max(0.0f, settings.MaxPenumbraSize);
                 MaxSamplingDistance = Mathf.Max(0.0f, settings.MaxSamplingDistance);
                 MinFilterSizeTexels = Mathf.Max(0.0f, settings.MinFilterSizeTexels);
-                PenumbraMaskScale = Mathf.Clamp(settings.PenumbraMaskScale, 1, 32);
-                PenumbraMaskTexelSize = Vector4.zero;
-                ColorAttachmentTexelSize = Vector4.zero;
-                PenumbraMaskViewport = Rect.zero;
-                ColorAttachmentViewport = Rect.zero;
-            }
 
-            private TsukuyomiPcssSettings(TsukuyomiPcssSettings settings, RenderTextureDescriptor cameraDescriptor)
-            {
-                FindBlockerSampleCount = settings.FindBlockerSampleCount;
-                PcfSampleCount = settings.PcfSampleCount;
-                AngularDiameter = settings.AngularDiameter;
-                BlockerSearchAngularDiameter = settings.BlockerSearchAngularDiameter;
-                MinFilterMaxAngularDiameter = settings.MinFilterMaxAngularDiameter;
-                MaxPenumbraSize = settings.MaxPenumbraSize;
-                MaxSamplingDistance = settings.MaxSamplingDistance;
-                MinFilterSizeTexels = settings.MinFilterSizeTexels;
-                PenumbraMaskScale = settings.PenumbraMaskScale;
-
-                int penumbraWidth = Mathf.Max(1, cameraDescriptor.width / PenumbraMaskScale);
-                int penumbraHeight = Mathf.Max(1, cameraDescriptor.height / PenumbraMaskScale);
+                int penumbraWidth = penumbraDescriptor.width;
+                int penumbraHeight = penumbraDescriptor.height;
                 PenumbraMaskTexelSize = new Vector4(1.0f / penumbraWidth, 1.0f / penumbraHeight, penumbraWidth, penumbraHeight);
                 ColorAttachmentTexelSize = new Vector4(1.0f / cameraDescriptor.width, 1.0f / cameraDescriptor.height, cameraDescriptor.width, cameraDescriptor.height);
                 PenumbraMaskViewport = new Rect(0.0f, 0.0f, penumbraWidth, penumbraHeight);
                 ColorAttachmentViewport = new Rect(0.0f, 0.0f, cameraDescriptor.width, cameraDescriptor.height);
-            }
-
-            public static TsukuyomiPcssSettings FromResolved(TsukuyomiPcssResolvedSettings settings)
-            {
-                return new TsukuyomiPcssSettings(settings);
-            }
-
-            public TsukuyomiPcssSettings WithCameraDescriptor(RenderTextureDescriptor cameraDescriptor)
-            {
-                return new TsukuyomiPcssSettings(this, cameraDescriptor);
             }
         }
     }

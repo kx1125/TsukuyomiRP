@@ -42,7 +42,6 @@ float4 _SsgiAmbientProbeData[7];
 int _RayMarchingSteps;
 float _RayMarchingThicknessScale;
 float _RayMarchingThicknessBias;
-int _RayMarchingReflectsSky;
 int _RayMarchingFallbackHierarchy;
 int _IndirectDiffuseFrameIndex;
 int _SsgiEnableProbeVolumes;
@@ -103,8 +102,8 @@ bool RayMarch(
     float3 bounds;
     bounds.x = reciprocalRayDirection.x >= 0.0 ? _FullResolution.x - halfTexel : halfTexel;
     bounds.y = reciprocalRayDirection.y >= 0.0 ? _FullResolution.y - halfTexel : halfTexel;
-    float maxDepth = _RayMarchingReflectsSky != 0 ? -0.00000024 : 0.00000024;
-    bounds.z = reciprocalRayDirection.z >= 0.0 ? 1.0 : maxDepth;
+    // Include the far plane so rays can hit the sky.
+    bounds.z = reciprocalRayDirection.z >= 0.0 ? 1.0 : -0.00000024;
     float3 distanceToBounds = bounds * reciprocalRayDirection - rayOrigin * reciprocalRayDirection;
     float maximumDistance = Min3(distanceToBounds.x, distanceToBounds.y, distanceToBounds.z);
     float2 firstPixelDistance = abs(0.5 * reciprocalRayDirection.xy);
@@ -148,7 +147,6 @@ bool RayMarch(
         iteration++;
     }
 
-    miss = miss || (_RayMarchingReflectsSky == 0 && rayPosition.z == UNITY_RAW_FAR_CLIP_VALUE);
     return hit && !miss;
 }
 
@@ -218,7 +216,7 @@ float3 EvaluateMissLighting(float3 positionWS, float3 normalWS, float3 sampleDir
     if (_EnableProbeVolumes == 0)
         return EvaluateSsgiEnvironmentLighting(normalWS);
 
-    if (_SsgiEnableProbeVolumes != 0 && _EnableProbeVolumes != 0)
+    if (_SsgiEnableProbeVolumes != 0)
     {
         float3 probeLighting = 0.0;
         EvaluateAdaptiveProbeVolume(
@@ -227,8 +225,7 @@ float3 EvaluateMissLighting(float3 positionWS, float3 normalWS, float3 sampleDir
             GetWorldSpaceNormalizeViewDir(positionWS),
             uv * _FullResolution.xy,
             probeLighting);
-        lighting += probeLighting;
-        return lighting;
+        return probeLighting;
     }
 #else
     // Light Probe Groups are evaluated per renderer and are unavailable to this fullscreen
@@ -276,7 +273,7 @@ void ReprojectSsgi(uint3 dispatchThreadId : SV_DispatchThreadID)
     float3 normalWS = normalize(LoadSceneNormals(inputCoord));
     float3 sampleDirection = GetSampleDirection(outputCoord, normalWS);
     float2 hitUv = _IndirectDiffuseHitPointTexture.Load(int3(outputCoord, 0));
-    bool invalid = hitUv.x > 1.0 || any(hitUv < 0.0) || any(hitUv > 1.0);
+    bool invalid = any(hitUv < 0.0) || any(hitUv > 1.0);
     float3 color = 0.0;
 
     if (!invalid)

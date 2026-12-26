@@ -14,21 +14,13 @@
 
 #pragma only_renderers d3d11 playstation xboxone xboxseries vulkan metal switch
 
-#pragma kernel BlurUpsample             BLUR_AND_UPSAMPLE
-#pragma kernel BilateralUpsampling      UPSAMPLE_KERNEL=BilateralUpsampling     UPSAMPLE_ONLY
-#pragma kernel BoxUpsampling            UPSAMPLE_KERNEL=BoxUpsampling          UPSAMPLE_ONLY BOX
-// Currently not used.
-#pragma kernel Blur                     BLUR_KERNEL_NAME=Blur BLUR
-#pragma kernel Blur_FullRes             BLUR_KERNEL_NAME=Blur_FullRes BLUR   FULL_RES
-
-#define PACK_AO_DEPTH 1
+#pragma kernel BlurUpsample
 
 #include "Packages/tsukuyomi.render-pipelines.universal/Shaders/Ground Truth Ambient Occlusion/GTAOCommon.hlsl"
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/DenoiseUtils.hlsl"
 
 TEXTURE2D_X(_AOPackedData);
 RW_TEXTURE2D_X(float, _OcclusionTexture);
-RW_TEXTURE2D_X(float, _AOPackedBlurred);
 
 groupshared float DepthCache[256];
 groupshared float AOCache1[256];
@@ -176,8 +168,6 @@ void StoreOcclusion(int2 coord, float value)
         _OcclusionTexture[COORD_TEXTURE2D_X(coord)] = value;
 }
 
-#if BLUR_AND_UPSAMPLE
-
 [numthreads(8,8,1)]
 void BlurUpsample(uint3 Gid : SV_GroupID, uint GI : SV_GroupIndex, uint3 GTid : SV_GroupThreadID, uint3 DTid : SV_DispatchThreadID)
 {
@@ -206,62 +196,3 @@ void BlurUpsample(uint3 Gid : SV_GroupID, uint GI : SV_GroupIndex, uint3 GTid : 
     StoreOcclusion(OutST + int2(-1, -1), saturate(BilateralUpsample(LoadFullResDepth(OutST + int2(-1, -1)), LowDepth.wxyz, LoSSAOs.wxyz)));
     StoreOcclusion(OutST + int2(-1, 0), saturate(BilateralUpsample(LoadFullResDepth(OutST + int2(-1, 0)), LowDepth.xyzw, LoSSAOs.xyzw)));
 }
-
-#elif UPSAMPLE_ONLY
-[numthreads(8, 8, 1)]
-void UPSAMPLE_KERNEL(uint3 DTid : SV_DispatchThreadID)
-{
-    float2 UV0 = ClampAndScaleUVForBilinear(DTid.xy * _AOBufferSize.zw, _AOBufferSize.zw);
-    float2 UV1 = ClampAndScaleUVForPoint(DTid.xy * 2 * _ScreenSize.zw);
-    UV1.y *= 2.0f / 3.0f;
-
-    float4 UnpackedAOs, UnpackedDepths;
-    GatherAOData(_AOPackedData, UV0, UnpackedAOs, UnpackedDepths);
-
-    int2 OutST = DTid.xy << 1;
-
-#ifdef BOX
-    StoreOcclusion(OutST + int2(0, -1), OutputFinalAO(dot(0.25, UnpackedAOs)));
-    StoreOcclusion(OutST, OutputFinalAO(dot(0.25, UnpackedAOs)));
-    StoreOcclusion(OutST + int2(-1, -1), OutputFinalAO(dot(0.25, UnpackedAOs)));
-    StoreOcclusion(OutST + int2(-1, 0), OutputFinalAO(dot(0.25, UnpackedAOs)));
-#else
-    float4 highDepth = GATHER_TEXTURE2D_X(_DepthPyramid, sampler_PointClamp, UV1);
-    StoreOcclusion(OutST + int2(0, -1), OutputFinalAO(BilateralUpsample(highDepth.z, UnpackedDepths.zwxy, UnpackedAOs.zwxy)));
-    StoreOcclusion(OutST, OutputFinalAO(BilateralUpsample(highDepth.y, UnpackedDepths.yzwx, UnpackedAOs.yzwx)));
-    StoreOcclusion(OutST + int2(-1, -1), OutputFinalAO(BilateralUpsample(highDepth.w, UnpackedDepths.wxyz, UnpackedAOs.wxyz)));
-    StoreOcclusion(OutST + int2(-1, 0), OutputFinalAO(BilateralUpsample(highDepth.x, UnpackedDepths.xyzw, UnpackedAOs.xyzw)));
-#endif
-}
-
-#else // Just Blur case
-
-[numthreads(8, 8, 1)]
-void BLUR_KERNEL_NAME(uint3 Gid : SV_GroupID, uint GI : SV_GroupIndex, uint3 GTid : SV_GroupThreadID, uint3 dispatchID : SV_DispatchThreadID)
-{
-    float2 UV = ClampAndScaleUVForBilinear(int2(dispatchID.xy + GTid.xy - 2) * _AOBufferSize.zw, _AOBufferSize.zw);
-    PrefetchData(GTid.x << 1 | GTid.y << 5, UV);
-    GroupMemoryBarrierWithGroupSync();
-
-    if (GI < 39)
-        BlurHorizontally((GI / 3) * 16 + (GI % 3) * 3);
-    GroupMemoryBarrierWithGroupSync();
-
-    if (GI < 45)
-        BlurVertically((GI / 9) * 32 + GI % 9);
-
-    GroupMemoryBarrierWithGroupSync();
-
-    uint Idx0 = GTid.x + GTid.y * 16;
-    float4 LoSSAOs = float4(AOCache1[Idx0 + 16], AOCache1[Idx0 + 17], AOCache1[Idx0 + 1], AOCache1[Idx0]);
-    float LoSSAO = dot(0.25, LoSSAOs);
-
-#ifdef FULL_RES
-    StoreOcclusion(int2(dispatchID.xy), OutputFinalAO(LoSSAO));
-#else
-    if (all(dispatchID.xy < (uint2)_AOBufferSize.xy))
-        _AOPackedBlurred[COORD_TEXTURE2D_X(dispatchID.xy)] = PackAOOutput(LoSSAO, 1.0f / DepthCache[Idx0 + 16]);
-#endif
-
-}
-#endif

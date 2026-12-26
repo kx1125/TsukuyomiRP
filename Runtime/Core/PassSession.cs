@@ -15,7 +15,7 @@ namespace Tsukuyomi.Rendering
     /// <summary>One immutable configuration snapshot and its executable objects, owned by one renderer feature.</summary>
     public sealed class PassSession : IDisposable
     {
-        private sealed class Owner
+        internal sealed class Owner
         {
             internal string Id;
             internal IRenderPassRuntime Runtime;
@@ -57,8 +57,9 @@ namespace Tsukuyomi.Rendering
             var ids = new HashSet<string>();
             var singletons = new HashSet<Type>();
             if (_snapshot.Passes != null)
-                foreach (var definition in _snapshot.Passes)
+                for (int index = 0; index < _snapshot.Passes.Count; index++)
                 {
+                    var definition = _snapshot.Passes[index];
                     if (definition == null) { _errors.Add("Missing pass type: restore its assembly before applying this Profile."); continue; }
                     if (string.IsNullOrEmpty(definition.NodeId) || !ids.Add(definition.NodeId))
                     { _errors.Add($"{definition.Name}: missing or duplicate node ID."); continue; }
@@ -75,9 +76,10 @@ namespace Tsukuyomi.Rendering
                     if (definition is not LegacyPassDefinition)
                     {
                         var allowed = definition.GetType().GetCustomAttributes<InjectionPointAttribute>(true);
-                        bool hasStages = false, validStage = false;
-                        foreach (var stage in allowed) { hasStages = true; validStage |= stage.Point == definition.InjectionPoint; }
-                        if (!hasStages || !validStage)
+                        bool validStage = false;
+                        foreach (var stage in allowed)
+                            if (stage.Point == definition.InjectionPoint) { validStage = true; break; }
+                        if (!validStage)
                         { _errors.Add($"{definition.Name} ({definition.NodeId}): stage {definition.InjectionPoint} is not allowed."); continue; }
                     }
                     if (!definition.Enabled) continue;
@@ -85,10 +87,10 @@ namespace Tsukuyomi.Rendering
                     {
                         var runtime = definition.CreateRuntime();
                         if (runtime == null) throw new InvalidOperationException("The pass factory returned no runtime.");
-                        var owner = new Owner { Id = definition.NodeId, Runtime = runtime, Order = _snapshot.Passes.IndexOf(definition) };
+                        var owner = new Owner { Id = definition.NodeId, Runtime = runtime, Order = index };
                         owner.Contributors.Add(owner.Id);
                         _owners.Add(owner);
-                        runtime.Build(new PassPlanBuilder(this, owner.Id, owner.Resources, runtime));
+                        runtime.Build(new PassPlanBuilder(this, owner));
                     }
                     catch (Exception e) { _errors.Add($"{definition.Name}: {e.Message}"); }
                 }
@@ -96,7 +98,7 @@ namespace Tsukuyomi.Rendering
             for (int i = 0; i < _serviceOrder.Count; i++)
             {
                 var service = _serviceOrder[i];
-                try { service.Runtime.Build(new PassPlanBuilder(this, service.Id, service.Resources, service.Runtime)); }
+                try { service.Runtime.Build(new PassPlanBuilder(this, service)); }
                 catch (Exception e) { _errors.Add($"{service.Id}: {e.Message}"); }
             }
             Compile();
@@ -107,23 +109,20 @@ namespace Tsukuyomi.Rendering
             }
         }
 
-        internal PassPlanNode Add(PassPlanBuilder builder, RenderPassBase pass, ScriptableRenderPass native,
+        internal PassPlanNode Add(Owner owner, RenderPassBase pass, ScriptableRenderPass native,
             RenderPassEvent stage, Func<bool> active, Func<PassCameraContext, RenderPassEvent> resolver)
         {
             if (pass == null && native == null) throw new ArgumentNullException(nameof(pass));
             if (pass != null && pass is not (GraphFeaturePass or RasterPass or ComputePass or UnsafePass or PostPass))
                 throw new ArgumentException($"{pass.Name}: implement a supported recording pass or use AddNative.");
-            int ownerOrder = _snapshot.Passes.FindIndex(p => p?.NodeId == builder.Owner);
-            if (ownerOrder < 0) ownerOrder = _serviceOrder.Find(o => o.Id == builder.Owner)?.Order ?? _snapshot.Passes.Count;
-            var item = new PassPlanNode { Id = builder.Owner + "/" + _passes.Count, Owner = builder.Owner,
+            var item = new PassPlanNode { Id = owner.Id + "/" + _passes.Count, Owner = owner.Id,
                 Pass = pass, Native = native, Event = stage, Active = active, Stage = resolver,
-                Resources = builder.Resources, Order = ownerOrder * 10000 + _passes.Count,
-                Contributors = (_owners.Find(o => o.Id == builder.Owner) ?? _serviceOrder.Find(o => o.Id == builder.Owner)).Contributors };
+                Resources = owner.Resources, Order = owner.Order * 10000 + _passes.Count,
+                Contributors = owner.Contributors };
             if (pass != null)
             {
-                var owner = _owners.Find(o => o.Id == builder.Owner) ?? _serviceOrder.Find(o => o.Id == builder.Owner);
                 if (!owner.RecordingPasses.Contains(pass)) owner.RecordingPasses.Add(pass);
-                item.Bridge = new TsukuyomiBridgePass(pass, builder.Resources) { Node = item };
+                item.Bridge = new TsukuyomiBridgePass(pass, owner.Resources) { Node = item };
                 item.Native = item.Bridge;
             }
             _passes.Add(item); return item;
@@ -132,28 +131,16 @@ namespace Tsukuyomi.Rendering
         {
             if (!_providers.TryAdd(key, pass)) _errors.Add($"{pass.Name}: multiple producers for '{key}'.");
         }
-        internal T Service<T>(string key, Func<T> factory, string consumer) where T : class, IRenderPassService
+        internal T Service<T>(string key, Func<T> factory, Owner source) where T : class, IRenderPassService
         {
             if (_services.TryGetValue(key, out var existing))
             {
-                if (existing.Runtime is T typed) { AddContributors(existing, consumer); return typed; }
+                if (existing.Runtime is T typed) { existing.Contributors.UnionWith(source.Contributors); return typed; }
                 throw new InvalidOperationException($"Provider key '{key}' has incompatible types.");
             }
-            int order = _snapshot.Passes.FindIndex(p => p?.NodeId == consumer);
-            if (order < 0) order = _serviceOrder.Find(o => o.Id == consumer)?.Order ?? _snapshot.Passes.Count;
-            var owner = new Owner { Id = "service/" + key, Runtime = factory(), Order = order };
-            AddContributors(owner, consumer);
+            var owner = new Owner { Id = "service/" + key, Runtime = factory(), Order = source.Order };
+            owner.Contributors.UnionWith(source.Contributors);
             _services.Add(key, owner); _serviceOrder.Add(owner); return (T)owner.Runtime;
-        }
-        private void AddContributors(Owner service, string consumer)
-        {
-            var source = _owners.Find(o => o.Id == consumer) ?? _serviceOrder.Find(o => o.Id == consumer);
-            if (source != null) service.Contributors.UnionWith(source.Contributors);
-        }
-        internal void PrepareAfter(IRenderPassRuntime runtime, Type type)
-        {
-            foreach (var owner in _owners) if (ReferenceEquals(owner.Runtime, runtime)) owner.PrepareAfter.Add(type);
-            foreach (var owner in _serviceOrder) if (ReferenceEquals(owner.Runtime, runtime)) owner.PrepareAfter.Add(type);
         }
         internal RenderPassBase PreviousDefinition(string id)
         {

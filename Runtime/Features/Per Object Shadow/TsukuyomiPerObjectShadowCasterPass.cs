@@ -16,8 +16,6 @@ namespace Tsukuyomi.Rendering
         private static readonly int ShadowMatricesId = Shader.PropertyToID("_PerObjSceneShadowMatrices");
         private static readonly int ShadowMapRectsId = Shader.PropertyToID("_PerObjSceneShadowMapRects");
         private static readonly int ShadowCasterIdsId = Shader.PropertyToID("_PerObjSceneShadowCasterIds");
-        private static readonly int ShadowOffset0Id = Shader.PropertyToID("_PerObjSceneShadowOffset0");
-        private static readonly int ShadowOffset1Id = Shader.PropertyToID("_PerObjSceneShadowOffset1");
         private static readonly int ShadowMapSizeId = Shader.PropertyToID("_PerObjSceneShadowMapSize");
         private static readonly int ShadowBiasesId = Shader.PropertyToID("_PerObjShadowBiases");
         private static readonly int PerObjPcssParams0Id = Shader.PropertyToID("_PerObjShadowPcssParams0");
@@ -121,7 +119,6 @@ namespace Tsukuyomi.Rendering
                 InitPassData(passData, slices, lightData, shadowData);
                 passData.ShadowmapTexture = UniversalRenderer.CreateRenderGraphTexture(renderGraph, _shadowMapDescriptor, "_PerObjSceneShadowMap", false);
                 builder.SetRenderAttachmentDepth(passData.ShadowmapTexture);
-                builder.AllowPassCulling(false);
                 builder.AllowGlobalStateModification(true);
                 builder.SetRenderFunc((PassData data, RasterGraphContext context) =>
                 {
@@ -136,7 +133,6 @@ namespace Tsukuyomi.Rendering
                 passData.ShadowmapTexture = shadowTexture;
                 builder.UseTexture(shadowTexture, AccessFlags.Read);
                 builder.SetGlobalTextureAfterPass(shadowTexture, ShadowMapId);
-                builder.AllowPassCulling(false);
                 builder.AllowGlobalStateModification(true);
                 builder.SetRenderFunc((PassData data, RasterGraphContext context) =>
                 {
@@ -280,10 +276,7 @@ namespace Tsukuyomi.Rendering
 
         private static void SetupShadowGlobalVariables(RasterCommandBuffer cmd, PassData data)
         {
-            int width = data.AtlasSize;
-            int height = data.AtlasSize;
-            float invWidth = 1.0f / width;
-            float invHeight = 1.0f / height;
+            float invSize = 1.0f / data.AtlasSize;
 
             cmd.SetGlobalTexture(ShadowMapId, data.ShadowmapTexture);
             cmd.SetGlobalInt(ShadowCountId, data.CasterManager.VisibleCount);
@@ -291,9 +284,7 @@ namespace Tsukuyomi.Rendering
             cmd.SetGlobalVectorArray(ShadowMapRectsId, data.ShadowMapRectArray);
             cmd.SetGlobalFloatArray(ShadowCasterIdsId, data.ShadowCasterIdArray);
             cmd.SetGlobalVectorArray(ShadowBiasesId, data.ShadowBiasArray);
-            cmd.SetGlobalVector(ShadowOffset0Id, new Vector4(-0.5f * invWidth, -0.5f * invHeight, 0.5f * invWidth, -0.5f * invHeight));
-            cmd.SetGlobalVector(ShadowOffset1Id, new Vector4(-0.5f * invWidth, 0.5f * invHeight, 0.5f * invWidth, 0.5f * invHeight));
-            cmd.SetGlobalVector(ShadowMapSizeId, new Vector4(invWidth, invHeight, width, height));
+            cmd.SetGlobalVector(ShadowMapSizeId, new Vector4(invSize, invSize, data.AtlasSize, data.AtlasSize));
 
             if (data.PcssEnabled)
                 SetupPerObjectPcssGlobals(cmd, data);

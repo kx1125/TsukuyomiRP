@@ -1,5 +1,4 @@
 using UnityEditor.Experimental.GraphView;
-using Tsukuyomi.Rendering;
 
 namespace Tsukuyomi.Rendering.Editor
 {

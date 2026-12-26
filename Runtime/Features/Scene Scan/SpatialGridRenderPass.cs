@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System;
 using UnityEngine.Rendering.Universal;
-using UnityEngine.Rendering;
 using UnityEngine;
 
 namespace Tsukuyomi.Rendering

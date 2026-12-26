@@ -1,6 +1,6 @@
-# Native rendering on the Unity 6.7 development line
+# Native rendering in Unity 6.7
 
-This guide covers changes after `6.7/v0.1.1`. Validation used Unity 6000.7.0f1, URP and Core 17.7.0, Forward+ and D3D12 in the Windows Editor. The package leaves your Renderer, Volume, Quality and project defaults under your control.
+This guide covers native rendering in `6.7/v0.2.0`. Validation used Unity 6000.7.0f1, URP and Core 17.7.0, Forward+ and D3D12 in the Windows Editor. The package leaves your Renderer, Volume, Quality and project defaults under your control.
 
 ## Configure the camera
 

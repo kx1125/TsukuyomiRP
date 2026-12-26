@@ -6,18 +6,18 @@ TsukuyomiRP adds profile-driven RenderGraph passes, stylized lighting, shadows a
 
 | Release | Editor | Render pipeline | Tested configuration |
 | --- | --- | --- | --- |
-| [6.7/v0.1.1](CHANGELOG.md) | Unity 6000.7.0f1 | URP and Core 17.7.0 | Windows Editor, D3D12, Forward+, RTX 4090 |
+| [6.7/v0.2.0](CHANGELOG.md) | Unity 6000.7.0f1 | URP and Core 17.7.0 | Windows Editor, D3D12, Forward+, RTX 4090 |
 
-The `6.7` branch starts a separate version series at package version `0.1.0`. Use the full Git tag `6.7/v0.1.1`. The unprefixed `v0.1.0` belongs to the older series. Existing projects should keep their matching release. The Unity 6.7 API requires new upscaling settings and provides no automatic migration of older assets.
+The Unity 6.7 release line starts a separate version series at package version `0.1.0`. Use the full Git tag `6.7/v0.2.0`. The unprefixed `v0.1.0` belongs to the older series. Existing projects should keep their matching release. The Unity 6.7 API requires new upscaling settings and provides no automatic migration of older assets.
 
-**Unreleased on the 6.7 development line.** The [native rendering guide](Documentation~/NativeRendering.md) covers SSR, native SSAO and GTAO, Fixed Exposure, AgX and Bloom. The [shadow guide](Documentation~/ShadowValidation.md) covers per-object atlas settings, native shadow ownership, PCSS gradients and contact filtering. The [lighting and reflection guide](Documentation~/LightingAndReflections.md) covers fog lights, loaded APV data, automatic planar receivers, transparent water and mirror lighting limits. The [character and toon guide](Documentation~/CharacterAndToon.md) covers face anchors, hair textures, skin diffusion and environment light bands. These changes require the updated checkout. The installation examples below still pin the published release.
+**New in 0.2.0.** The [native rendering guide](Documentation~/NativeRendering.md) covers SSR, native SSAO and GTAO, Fixed Exposure, AgX and Bloom. The [shadow guide](Documentation~/ShadowValidation.md) covers per-object atlas settings, native shadow ownership, PCSS gradients and contact filtering. The [lighting and reflection guide](Documentation~/LightingAndReflections.md) covers fog lights, loaded APV data, automatic planar receivers, transparent water and mirror lighting limits. The [character and toon guide](Documentation~/CharacterAndToon.md) covers face anchors, hair textures, skin diffusion and environment light bands. See [first-person views and particle decals](Documentation~/FirstPersonAndDecals.md) for custom culling, depth, FSR3 masks and Shuriken setup.
 
 ## Install
 
 Install Git and Git LFS before opening Unity. In **Window > Package Management > Package Manager**, select **Install package from git URL** and paste the following URL.
 
 ```text
-https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.1.1
+https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.2.0
 ```
 
 For a version-controlled project, merge this dependency into `Packages/manifest.json` and keep the other entries.
@@ -25,12 +25,12 @@ For a version-controlled project, merge this dependency into `Packages/manifest.
 ```json
 {
   "dependencies": {
-    "tsukuyomi.render-pipelines.universal": "https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.1.1"
+    "tsukuyomi.render-pipelines.universal": "https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.2.0"
   }
 }
 ```
 
-To follow ongoing development, use `#6.7` as the Git revision. For a local checkout, run `git lfs pull` and install the root `package.json` from disk.
+For a local installation, check out `6.7/v0.2.0`, run `git lfs pull` and install the root `package.json` from disk.
 
 ## Set up a renderer
 
@@ -52,13 +52,13 @@ Each RendererFeature owns its Pass runtime instances and camera resources. Passe
 
 Settings resolve from node defaults, then checked Volume fields, then explicit camera overrides. **Enabled is the master switch:** an absent or disabled node cannot be activated by Volume or camera API overrides.
 
-## Native rendering in the development checkout
+## Native rendering
 
 Place the URP **Screen Space Reflection** and **Screen Space Ambient Occlusion** features before **Tsukuyomi Feature**. Use the camera's Volume to choose the active effects. For material shading leave **After Opaque** off. Native AO takes precedence over custom GTAO per camera. Opt into **Apply Gradient To Native AO** on the GTAO node for styling.
 
 ## Post-processing
 
-See the [post-processing guide](Documentation~/PostProcessing.md) for ordering, scaling, and custom material compatibility. Enable **Post Processing** on the camera and add **Bloom**, **Diffusion** or **Tonemapping** to the **BeforePostProcess** stage. The custom composite blends the active effects in Profile order. In the development checkout, an active URP tonemapper or Bloom composite replaces the matching custom effect and leaves Diffusion available. To tune Diffusion, set **Intensity**, **Radius** and **Highlight Limit** on the node or in the **TsukuyomiRP/Postprocessing/Diffusion** Volume override.
+See the [post-processing guide](Documentation~/PostProcessing.md) for ordering, scaling, and custom material compatibility. Enable **Post Processing** on the camera and add **Bloom**, **Diffusion** or **Tonemapping** to the **BeforePostProcess** stage. The custom composite blends the active effects in Profile order. An active URP tonemapper or Bloom composite replaces the matching custom effect and leaves Diffusion available. To tune Diffusion, set **Intensity**, **Radius** and **Highlight Limit** on the node or in the **TsukuyomiRP/Postprocessing/Diffusion** Volume override.
 
 ## Toon environment materials and object outlines
 
@@ -119,7 +119,10 @@ The core package uses Unity's GPU modules. Dual masks require the separate `tsuk
 
 ## Validation and known issues
 
-- Unity 6000.7.0f1 on D3D12 passed 62 EditMode and 7 PlayMode tests. The FSR4 quality test was skipped because the test device reports no FSR4 support. All 664 targeted shader compilation checks passed, including alpha-tested shadow, depth and motion vector passes with GPU instancing.
+- On Unity 6000.7.0f1 with D3D12, the cleanup passed three PlayMode tests and preserved all 37 reference images. After the shader fixes, 107 EditMode checks passed, including diagnostic probes. All 14 GTAO reference images still matched. Two 4K scenes also passed a Play Mode smoke test.
+- Half-resolution GTAO currently ignores the intensity setting. Use full-resolution GTAO when adjusting intensity. Some SSGI lighting configurations use the ambient probe regardless of Ray Miss.
+- Custom passes should tolerate repeated `Deactivate` calls when skipped or when preparation fails. Check required resource handles before recording dependent work.
+- Earlier upscaling tests skipped FSR4 quality checks on unsupported hardware.
 - With both GPU modules installed, the test camera selected DLSS 4. With only AMD it selected FSR3. With neither module it selected STP. Always check capabilities on the target device.
 - Rapid FSR3 switching at 1280×720 caused a D3D12 device removal in an early Editor test. The 1080p tests waited for GPU readback between changes. The original failure remains unresolved.
 - Neural Rendering is an optional preview. Its 4K frame times require further investigation. Player builds and full LookDev integration remain unverified.

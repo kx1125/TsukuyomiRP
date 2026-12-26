@@ -1,16 +1,31 @@
 # Changelog
 
-The `6.7` branch uses tags of the form `6.7/vX.Y.Z`. The package version contains only `X.Y.Z`. The earlier releases on `main` keep their original tags.
+The Unity 6.7 series uses tags of the form `6.7/vX.Y.Z`. The package version contains only `X.Y.Z`. The earlier releases on `main` keep their original tags.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-26
+
+Install with `https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.2.0`.
+
 ### Added
 
+- [First-person views and particle decals](Documentation~/FirstPersonAndDecals.md) support independent foreground culling and depth, camera-specific mask views for enhanced FSR3, and Shuriken mesh and vertex stream validation.
 - Per-camera native pass detection, Renderer Feature order diagnostics and opt-in styling for URP SSAO and GTAO.
 - Screen-space reflection sampling, material opt-out and DepthNormals smoothness on PBR, SpecularPBR, both OpenPBR quality tiers and Toon Environment Common. See [native rendering](Documentation~/NativeRendering.md).
 
+### Changed
+
+- Allocate SSGI normal and GI histories only for active denoising stages. Keep jitter information for reprojection when denoising is off.
+- Reuse pass ownership data when compiling the RenderGraph plan. Simplify the depth pyramid and GTAO compute paths and remove redundant shader includes and state declarations.
+- Custom integrations that call internal kernels directly should use `BlurUpsample` for the half-resolution GTAO resolve. The unused `BilateralUpsampling`, `BoxUpsampling`, `Blur` and `Blur_FullRes` kernels and the `ENABLE_CHECKERBOARD` and `PACK_AO_DEPTH` variants have been removed. The package no longer sets `_PerObjSceneShadowOffset0`, `_PerObjSceneShadowOffset1` or `_RayMarchingReflectsSky`.
+
 ### Fixed
 
+- Support custom OpenPBR variants that opt out of screen-space occlusion and keep inactive clearcoat inputs finite.
+- Skip GTAO trace threads outside the active target on dimensions that are not multiples of eight.
+- Restore the camera viewport and projection after foreground rendering. Use the correct instance transform for particle decals.
+- Align [character and toon shading](Documentation~/CharacterAndToon.md) across lighting, depth, motion and skin passes. Correct scene outline history, scene effect exposure and [post-processing composition](Documentation~/PostProcessing.md).
 - Restore registered point and spot lights, loaded probe scattering, world-space shadow selection and finite depth-limited fog integration. Preserve camera alpha and remove a full-resolution fog copy.
 - Isolate planar receiver materials before culling, restore URP camera globals before prepasses and clear reflection bindings after transparent water. See [lighting and reflections](Documentation~/LightingAndReflections.md) for the mirror lighting limits.
 - Use URP 17.7 slope and per-slice caster bias, limit PCSS taps to their own tile, and preserve native shadows for unselected casters and punctual lights.

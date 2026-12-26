@@ -111,9 +111,9 @@ float GetDepthSample(float2 positionSS, bool lowerRes)
 #ifdef FULL_RES
     return LOAD_TEXTURE2D_X(_DepthPyramid, _FirstDepthMipOffset + positionSS / 2).r;
 #else
-    if (lowerRes)
-        return LOAD_TEXTURE2D_X(_DepthPyramid, _SecondDepthMipOffset + (uint2)positionSS.xy / 2).r;
-    return LOAD_TEXTURE2D_X(_DepthPyramid, _FirstDepthMipOffset + (uint2)positionSS.xy).r;
+    uint2 pixel = (uint2)positionSS;
+    uint2 coord = lowerRes ? (uint2)_SecondDepthMipOffset + pixel / 2u : (uint2)_FirstDepthMipOffset + pixel;
+    return LOAD_TEXTURE2D_X(_DepthPyramid, coord).r;
 #endif
 }
 

@@ -24,6 +24,12 @@ TsukuyomiOpenPBRPrepared TsukuyomiOpenPBRPrepare(TsukuyomiOpenPBRMaterial m, Tsu
     if (m.coatWeight > 0.0)
         p.coatSpecular = TsuOPBRPrepareSpecular(g.coatNormalWS, g.tangentWS, g.tangentSign,
             g.viewDirectionWS, m.coatRoughness, 0.0, m.coatIOR, 0.0, 1.0);
+    else
+    {
+        // Compilers can evaluate both lobes before selecting the zero-weight result.
+        p.coatSpecular.alpha = TSU_OPBR_MIN_ALPHA;
+        p.coatSpecular.ior = 1.0;
+    }
     if (m.fuzzWeight > 0.0)
     {
         p.fuzzN = TsuOPBRNormalize(lerp(g.normalWS, g.coatNormalWS, m.coatWeight), g.normalWS);

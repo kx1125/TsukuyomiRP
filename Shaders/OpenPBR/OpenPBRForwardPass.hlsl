@@ -2,6 +2,16 @@
 #define TSUKUYOMI_OPENPBR_FORWARD_PASS_INCLUDED
 
 #include "Packages/tsukuyomi.render-pipelines.universal/Shaders/OpenPBR/OpenPBRInput.hlsl"
+
+// A custom material variant can undefine SSAO after declaring its keyword.
+// URP 17.7 still expects a boolean. Keep the fallback local to the URP include
+// so material code testing defined(_SCREEN_SPACE_OCCLUSION) still sees it off.
+#if defined(_SCREEN_SPACE_OCCLUSION_KEYWORD_DECLARED) && !defined(_SCREEN_SPACE_OCCLUSION)
+    #define _SCREEN_SPACE_OCCLUSION 0
+    #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/AmbientOcclusion.hlsl"
+    #undef _SCREEN_SPACE_OCCLUSION
+#endif
+
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiLightingPBR.hlsl"
 #define TSUKUYOMI_OPENPBR_SAMPLE_ENVIRONMENT TsukuyomiGlossyEnvironmentReflection
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/OpenPBR/TsukuyomiOpenPBRURP.hlsl"

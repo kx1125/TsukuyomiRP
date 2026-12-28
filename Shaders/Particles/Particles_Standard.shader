@@ -116,6 +116,7 @@ Shader "TsukuyomiRP/Particles/Particles_Standard"
             
 			HLSLPROGRAM
             #pragma target 2.0
+            #pragma multi_compile_fragment _ _EXPOSURE
 			#pragma vertex vertParticle
 			#pragma fragment fragParticle
             
@@ -131,11 +132,15 @@ Shader "TsukuyomiRP/Particles/Particles_Standard"
             #pragma shader_feature_local _USECUSTOMDATA
 			#pragma shader_feature_local _SOFTPARTICLES_ON
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareExposureTexture.hlsl"
+            #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/SkyAtmosphere/AerialPerspective.hlsl"
 			#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
 			#include_with_pragmas "Packages/com.unity.render-pipelines.core/ShaderLibrary/FoveatedRenderingKeywords.hlsl"
 			#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/FoveatedRendering.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
+                float _SrcBlend;
+                float _DstBlend;
             float4 _MainTex_ST;
             float4 _NoiseTex_ST;
             float4 _MaskTex_ST;
@@ -218,8 +223,8 @@ Shader "TsukuyomiRP/Particles/Particles_Standard"
 				
 				#ifdef _USEFRESNEL
 				float3 normal					: TEXCOORD1;
-				float3 positionWS				: TEXCOORD2;
 				#endif
+				float3 positionWS				: TEXCOORD2;
 				
 			    half4 color                     : COLOR;
 
@@ -287,8 +292,8 @@ Shader "TsukuyomiRP/Particles/Particles_Standard"
 				#endif
             	#ifdef _USEFRESNEL
             	output.normal = input.normal;
-            	output.positionWS = vertexInput.positionWS;
             	#endif
+				output.positionWS = vertexInput.positionWS;
 
             	#ifdef _USECUSTOMDATA
             	output.dissolveProgress = input.texcoords.z;
@@ -409,8 +414,10 @@ Shader "TsukuyomiRP/Particles/Particles_Standard"
 				#ifdef _SOFTPARTICLES_ON
 				finalColor.a *= SoftParticleFade(input.projectedPosition);
 				#endif
-				//return half4(mask,0,0,1);
-				return finalColor * input.color;
+				finalColor *= input.color;
+				finalColor.rgb = TsukuyomiAerialTransparent(finalColor, input.positionWS, _SrcBlend, _DstBlend,
+                    GetPreExposureMultiplier());
+				return finalColor;
 			}
 
 			ENDHLSL

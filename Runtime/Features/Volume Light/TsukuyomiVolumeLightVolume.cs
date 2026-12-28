@@ -9,6 +9,23 @@ namespace Tsukuyomi.Rendering
     public sealed class TsukuyomiVolumeLightVolume : VolumeComponent
     {
         public BoolParameter enable = new(false, BoolParameter.DisplayType.EnumPopup);
+        public ClampedFloatParameter froxelSkyScattering = new(0.55f, 0.0f, 2.0f);
+        public ClampedFloatParameter froxelHeightFalloff = new(0, 0, 8);
+        public ClampedFloatParameter froxelGroundMist = new(0, 0, 3);
+        public MinFloatParameter froxelMistHeight = new(5, 0.1f);
+        public BoolParameter temporalFroxels = new(true, BoolParameter.DisplayType.Checkbox);
+        public ClampedFloatParameter froxelHistoryWeight = new(0.88f, 0.0f, 0.97f);
+        public BoolParameter froxelLocalVolumes = new(false, BoolParameter.DisplayType.Checkbox);
+        public ClampedFloatParameter froxelLocalMultiplier = new(1, 0, 4);
+        public ClampedFloatParameter froxelNoiseWeight = new(1, 0, 1);
+        public ClampedFloatParameter froxelNoise = new(0, 0, 1);
+        public MinFloatParameter froxelNoiseScale = new(42, 0.5f);
+        public ClampedFloatParameter froxelTurbulence = new(0.45f, 0, 1);
+        public Vector3Parameter froxelWindOffset = new(Vector3.zero);
+        public ClampedFloatParameter froxelFarDistance = new(0, 0, 4096);
+        public ClampedFloatParameter froxelFarMultiplier = new(0.15f, 0, 1);
+        public BoolParameter froxelFarShadows = new(false, BoolParameter.DisplayType.Checkbox);
+        public ClampedFloatParameter froxelFarShadowStrength = new(1, 0, 1);
         public ClampedFloatParameter distance = new(64.0f, 0.0f, 512.0f);
         public FloatParameter baseHeight = new(0.0f);
         public FloatParameter maximumHeight = new(50.0f);
@@ -31,6 +48,15 @@ namespace Tsukuyomi.Rendering
     internal readonly struct TsukuyomiVolumeLightResolvedSettings
     {
         public readonly bool Enabled;
+        public readonly float FroxelSkyScattering;
+        public readonly float FroxelHeightFalloff, FroxelGroundMist, FroxelMistHeight;
+        public readonly bool TemporalFroxels;
+        public readonly float FroxelHistoryWeight;
+        public readonly bool LocalVolumes, FarShadows;
+        public readonly float LocalMultiplier, NoiseWeight;
+        public readonly float Noise, NoiseScale, Turbulence, FarDistance, FarMultiplier, FarShadowStrength, WeatherDensity;
+        public readonly Vector3 WindOffset;
+        public readonly int ShadowResolution;
         public readonly float Distance;
         public readonly float BaseHeight;
         public readonly float MaximumHeight;
@@ -52,12 +78,37 @@ namespace Tsukuyomi.Rendering
         private TsukuyomiVolumeLightResolvedSettings(VolumeLightPass profile, TsukuyomiVolumeLightVolume volume)
         {
             Enabled = profile.Enabled && Resolve(volume?.enable, true);
+            FroxelSkyScattering = Resolve(volume?.froxelSkyScattering, profile.FroxelSkyScattering);
+            FroxelHeightFalloff = Resolve(volume?.froxelHeightFalloff, profile.FroxelHeightFalloff);
+            FroxelGroundMist = Resolve(volume?.froxelGroundMist, profile.FroxelGroundMist);
+            FroxelMistHeight = Resolve(volume?.froxelMistHeight, profile.FroxelMistHeight);
+            TemporalFroxels = Resolve(volume?.temporalFroxels, profile.TemporalFroxels);
+            FroxelHistoryWeight = Resolve(volume?.froxelHistoryWeight, profile.FroxelHistoryWeight);
+            LocalVolumes = Resolve(volume?.froxelLocalVolumes, profile.FroxelLocalVolumes);
+            LocalMultiplier = Mathf.Clamp(Resolve(volume?.froxelLocalMultiplier, profile.FroxelLocalMultiplier), 0, 4);
+            NoiseWeight = Mathf.Clamp01(Resolve(volume?.froxelNoiseWeight, profile.FroxelNoiseWeight));
+            Noise = Mathf.Clamp01(Resolve(volume?.froxelNoise, profile.FroxelNoise)) * NoiseWeight;
+            NoiseScale = Mathf.Max(0.5f, Resolve(volume?.froxelNoiseScale, profile.FroxelNoiseScale));
+            Turbulence = Mathf.Clamp01(Resolve(volume?.froxelTurbulence, profile.FroxelTurbulence));
+            FarDistance = Mathf.Clamp(Resolve(volume?.froxelFarDistance, profile.FroxelFarDistance), 0, 4096);
+            FarMultiplier = Mathf.Clamp01(Resolve(volume?.froxelFarMultiplier, profile.FroxelFarMultiplier));
+            FarShadows = Resolve(volume?.froxelFarShadows, profile.FroxelFarShadows);
+            FarShadowStrength = Mathf.Clamp01(Resolve(volume?.froxelFarShadowStrength, profile.FroxelFarShadowStrength));
+            ShadowResolution = Mathf.Clamp((int)profile.FroxelShadowMap, 512, 2048);
+            var clock = TsukuyomiTimeOfDay.Active;
+            if (clock && profile.FollowTimeOfDayWeather)
+                FroxelSkyScattering *= clock.CurrentGrade.fogSky;
+            WindOffset = clock ? clock.FogWindOffset : profile.FroxelWind * Time.time;
+            if (volume != null && volume.froxelWindOffset.overrideState)
+                WindOffset = volume.froxelWindOffset.value;
             Distance = Resolve(volume?.distance, profile.VolumeLightDistance);
             BaseHeight = Resolve(volume?.baseHeight, profile.VolumeLightBaseHeight);
             MaximumHeight = Mathf.Max(BaseHeight, Resolve(volume?.maximumHeight, profile.VolumeLightMaximumHeight));
             EnableGround = Resolve(volume?.enableGround, profile.VolumeLightEnableGround);
             GroundHeight = Resolve(volume?.groundHeight, profile.VolumeLightGroundHeight);
             Density = Resolve(volume?.density, profile.VolumeLightDensity);
+            WeatherDensity = profile.FollowTimeOfDayWeather && clock ? Mathf.Max(0, clock.CurrentWeather.fogMultiplier) : 1;
+            Density = Mathf.Clamp01(Density * WeatherDensity);
             AttenuationDistance = Resolve(volume?.attenuationDistance, profile.VolumeLightAttenuationDistance);
             EnableProbeVolumeContribution = Resolve(volume?.enableProbeVolumeContribution, profile.VolumeLightEnableProbeVolumeContribution);
             ProbeVolumeContributionWeight = Resolve(volume?.probeVolumeContributionWeight, profile.VolumeLightProbeVolumeContributionWeight);

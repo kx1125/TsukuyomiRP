@@ -1,0 +1,49 @@
+#pragma kernel BakeFlow
+#pragma target 5.0
+
+RWTexture3D<float4> _FogFieldOutput;
+
+// Integer wrap before hashing keeps positions and derivatives continuous across tile seams.
+float4 FogLattice(uint3 index, uint period)
+{
+    uint3 cell = index & (period - 1);
+    uint h = cell.x * 1597334677u ^ cell.y * 3812015801u ^ cell.z * 2798796415u;
+    uint4 v = h + uint4(17u, 91873u, 731597u, 1720429u);
+    v = (v ^ (v >> 16)) * 2246822519u;
+    v = (v ^ (v >> 13)) * 3266489917u;
+    return ((v ^ (v >> 16)) & 65535u) / 32767.5 - 1;
+}
+
+// XYZ is a smooth periodic vector potential. Differentiate the interpolant analytically
+// and take its curl. W is an independent scalar for density, with the same periodicity.
+float4 FogOctave(float3 uvw, uint period)
+{
+    float3 p = uvw * period;
+    uint3 i = (uint3)floor(p);
+    float3 f = frac(p);
+    float3 u = f * f * (3 - 2 * f);
+    float3 du = 6 * f * (1 - f);
+    float4 a = FogLattice(i, period);
+    float4 b = FogLattice(i + uint3(1, 0, 0), period);
+    float4 c = FogLattice(i + uint3(0, 1, 0), period);
+    float4 d = FogLattice(i + uint3(1, 1, 0), period);
+    float4 e = FogLattice(i + uint3(0, 0, 1), period);
+    float4 g = FogLattice(i + uint3(1, 0, 1), period);
+    float4 h = FogLattice(i + uint3(0, 1, 1), period);
+    float4 j = FogLattice(i + uint3(1, 1, 1), period);
+    float4 x0 = lerp(a, b, u.x), x1 = lerp(c, d, u.x);
+    float4 x2 = lerp(e, g, u.x), x3 = lerp(h, j, u.x);
+    float4 y0 = lerp(x0, x1, u.y), y1 = lerp(x2, x3, u.y);
+    float3 dx = lerp(lerp(b - a, d - c, u.y), lerp(g - e, j - h, u.y), u.z).xyz * du.x;
+    float3 dy = lerp(x1 - x0, x3 - x2, u.z).xyz * du.y;
+    float3 dz = (y1 - y0).xyz * du.z;
+    return float4(dy.z - dz.y, dz.x - dx.z, dx.y - dy.x, lerp(y0.w, y1.w, u.z));
+}
+
+[numthreads(4, 4, 4)]
+void BakeFlow(uint3 id : SV_DispatchThreadID)
+{
+    float3 p = (id + 0.5) / 64.0;
+    float4 field = FogOctave(p, 4) + 0.52 * FogOctave(p, 8) + 0.22 * FogOctave(p, 16);
+    _FogFieldOutput[id] = field;
+}

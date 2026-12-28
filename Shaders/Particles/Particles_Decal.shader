@@ -95,6 +95,7 @@ Shader "TsukuyomiRP/Particles/Particles_Decal"
 
             HLSLPROGRAM
             #pragma target 4.5
+            #pragma multi_compile_fragment _ _EXPOSURE
             #pragma vertex vertParticleDecal
             #pragma fragment fragParticleDecal
             #pragma multi_compile_instancing
@@ -110,6 +111,8 @@ Shader "TsukuyomiRP/Particles/Particles_Decal"
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareExposureTexture.hlsl"
+            #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/SkyAtmosphere/AerialPerspective.hlsl"
 
             // The field order must match the Particle System renderer's INSTANCED streams:
             // Position (transform), Color, AnimFrame, then Custom1.x.
@@ -454,6 +457,7 @@ Shader "TsukuyomiRP/Particles/Particles_Decal"
                 color += _GlowColor.rgb * _Glow;
                 color *= mask * dissolveVisibility * input.color.rgb;
 
+                color = TsukuyomiAerialTransparent(half4(color, alpha), positionWS, 5, 10, GetPreExposureMultiplier());
                 return half4(color, alpha);
             }
             ENDHLSL

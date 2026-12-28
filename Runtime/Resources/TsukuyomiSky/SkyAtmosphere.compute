@@ -1,0 +1,246 @@
+#pragma kernel Transmittance
+#pragma kernel MultiScattering
+#pragma kernel SkyView
+#pragma kernel AerialPerspective
+#pragma kernel AerialPerspectiveRGB SKY_RGB
+#pragma kernel CloudNoise
+#pragma kernel Clouds
+#pragma kernel CloudSamples
+#pragma kernel CloudSeed
+#pragma kernel CloudResolve
+#pragma kernel CloudInterior
+#pragma kernel CloudInteriorSun SKY_SUN_MAP SKY_INTERIOR_ENTRY=CloudInteriorSun
+#pragma kernel CloudInteriorCascades SKY_SUN_MAP SKY_CASCADES SKY_INTERIOR_ENTRY=CloudInteriorCascades
+#pragma kernel CloudInteriorLocal SKY_LAMP_MAP SKY_INTERIOR_ENTRY=CloudInteriorLocal
+#pragma kernel CloudInteriorSunLocal SKY_SUN_MAP SKY_LAMP_MAP SKY_INTERIOR_ENTRY=CloudInteriorSunLocal
+#pragma kernel CloudInteriorCascadesLocal SKY_SUN_MAP SKY_CASCADES SKY_LAMP_MAP SKY_INTERIOR_ENTRY=CloudInteriorCascadesLocal
+#pragma kernel CloudShadow
+#pragma kernel CloudStack
+#pragma kernel Environment
+#pragma target 5.0
+
+#ifdef SKY_INTERIOR_ENTRY
+    #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+    #if defined(SKY_CASCADES)
+        #define _MAIN_LIGHT_SHADOWS_CASCADE 1
+    #elif defined(SKY_SUN_MAP)
+        #define _MAIN_LIGHT_SHADOWS 1
+    #endif
+    #if defined(SKY_LAMP_MAP)
+        #define _ADDITIONAL_LIGHT_SHADOWS 1
+    #endif
+    #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/VolumetricShadows.hlsl"
+#else
+    #define SKY_INTERIOR_ENTRY CloudInterior
+    #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+#endif
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/SkyAtmosphere/SkyMedium.hlsl"
+
+RWTexture2D<float4> _SkyOutput;
+RWTexture3D<float4> _SkyVolumeOutput;
+#ifdef SKY_RGB
+RWTexture3D<float4> _SkyTransmissionOutput;
+#endif
+RWTexture3D<float4> _SkyNoiseOutput;
+float4 _SkyQuality; // sky ray steps, multi-scatter directions, cloud steps, cloud width
+
+[numthreads(8, 8, 1)]
+void Transmittance(uint3 id : SV_DispatchThreadID)
+{
+    float2 uv = id.xy / float2(255, 63);
+    float h = uv.y * uv.y * TsTop;
+    float mu = lerp(TsHorizon(h), 1.0, uv.x * uv.x);
+    float lengthKm = TsToSpace(h, mu);
+    float3 opticalDepth = 0;
+    const uint steps = 40;
+    [loop] for (uint i = 0; i < steps; ++i)
+    {
+        float s = (i + 0.5) / steps;
+        float altitude = TsAltitude(h, mu, s * s * lengthKm);
+        opticalDepth += TsAirAt(altitude).extinction * (lengthKm * (2 * i + 1) / (steps * steps));
+    }
+    _SkyOutput[id.xy] = float4(exp(-opticalDepth), 1);
+}
+
+// Isotropic high-order approximation following Hillaire (EGSR 2020, section 5.5).
+// Unit sun, all solar zenith angles. Neither time nor camera position belongs in this table.
+[numthreads(8, 8, 1)]
+void MultiScattering(uint3 id : SV_DispatchThreadID)
+{
+    float mu = id.x * (2.0 / 31.0) - 1.0;
+    float h = max(0.002, TsTop * (id.y / 31.0) * (id.y / 31.0));
+    float3 origin = float3(0, TsRadius + h, 0);
+    float3 sun = float3(sqrt(saturate(1 - mu * mu)), mu, 0);
+    float3 sum = 0, feedback = 0;
+    uint rays = (uint)_SkyQuality.y;
+    [loop] for (uint j = 0; j < rays; ++j)
+    {
+        float y = 1 - 2 * (j + 0.5) / rays;
+        float angle = 2.39996323 * j;
+        float3 d = float3(cos(angle), 0, sin(angle)) * sqrt(saturate(1 - y * y));
+        d.y = y;
+        float travel = TsRayLength(h, y);
+        float3 through = 1;
+        const int steps = 16;
+        [loop] for (int i = 0; i < steps; ++i)
+        {
+            float t = (i + 0.5) / steps * travel;
+            float alt = TsAltitude(h, y, t);
+            float cosSun = dot(normalize(origin + t * d), sun);
+            TsMedium air = TsAirAt(alt);
+            float3 dt;
+            float3 portion = through * (air.rayleigh + air.mie) * TsSegment(air.extinction, travel / steps, dt);
+            sum += portion * TsSolarTransmission(alt, cosSun) * (1.0 / (4.0 * PI));
+            feedback += portion;
+            through *= dt;
+        }
+        if (y < TsHorizon(h))
+        {
+            float nDotL = saturate(dot(normalize(origin + travel * d), sun));
+            sum += through * TsSolarTransmission(0, nDotL) * (_SkyAir.w * nDotL / PI);
+        }
+    }
+    _SkyOutput[id.xy] = float4(max(0, sum / max(rays - feedback, 0.02 * rays)), 1);
+}
+
+[numthreads(8, 8, 1)]
+void SkyView(uint3 id : SV_DispatchThreadID)
+{
+    float3 dir = TsSkyDirection((id.xy + 0.5) / 128.0);
+    float h = _SkyView.x;
+    float3 origin = float3(0, TsRadius + h, 0);
+    // Continue the horizon underneath the local terrain, so holes between distant
+    // terrain meshes do not reveal an abrupt black cut at sea level.
+    float below = max(0, TsHorizon(h) - dir.y);
+    if (below > 0)
+    {
+        dir.y = TsHorizon(h) + 0.000001;
+        dir.xz = normalize(dir.xz) * sqrt(saturate(1 - dir.y * dir.y));
+    }
+    float3 through = 1, scatter = 0;
+    float2 sunPhase = TsPhase(dot(dir, _SkySun.xyz));
+    float2 moonPhase = TsPhase(dot(dir, _SkyMoon.xyz));
+    float end = TsToSpace(h, dir.y);
+    uint steps = (uint)_SkyQuality.x;
+    [loop] for (uint i = 0; i < steps; ++i)
+    {
+        float s = (i + 0.5) / steps;
+        float t = s * s * end;
+        float alt = TsAltitude(h, dir.y, t);
+        TsMedium air = TsAirAt(alt);
+        float3 up = normalize(origin + dir * t);
+        float3 source = TsSource(air, alt, up, sunPhase, moonPhase, 1);
+        TsDistantAir(t, alt, dir, up, 1, air.extinction, source);
+        float3 segmentT;
+        scatter += through * source * TsSegment(air.extinction, end * (2 * i + 1) / (steps * steps), segmentT);
+        through *= segmentT;
+    }
+    float3 color = TsSkyColor(scatter, dir);
+    color *= lerp(1, 0.035 + 0.18 * _SkyAir.w, smoothstep(0, 0.23, below));
+    _SkyOutput[id.xy] = float4(clamp(color, 0, 64000), 1);
+}
+
+Texture2D<float> _SkyAirShadow;
+SamplerState sampler_SkyAirShadow;
+float4 _SkyAirShadowU, _SkyAirShadowV; // light-plane UV per km from eye, plus eye UV
+float _SkyAirShadowMix;
+
+float TsAirVisibility(float3 rayKm, float heightKm)
+{
+    // This texture stores the transmission of the entire layer. Above its base we
+    // gradually release the shadow. Diffuse sky, moon and extinction remain unchanged.
+    if (_SkyAirShadowMix <= 0 || heightKm >= _SkyCloud.x) return 1;
+    float4 p = float4(rayKm, 1);
+    float2 uv = float2(dot(p, _SkyAirShadowU), dot(p, _SkyAirShadowV));
+    float fade = 1 - smoothstep(0.72, 1, heightKm / max(0.01, _SkyCloud.x));
+    return lerp(1, _SkyAirShadow.SampleLevel(sampler_SkyAirShadow, saturate(uv), 0).r, fade * _SkyAirShadowMix);
+}
+
+// This finite layer affects aerial perspective, not the shared sky irradiance.
+// Integrate the smooth distance ramp over the actual slice. The total optical
+// depth stays bounded as the last slices grow or the LUT range changes.
+float4 _SkyUrbanAir; // start km, inverse span, inverse scale height, optical depth
+void UrbanAir(float t0, float t1, float h, float3 dir, float visibility,
+    inout float3 extinction, inout float3 source)
+{
+    if (_SkyUrbanAir.w <= 0 || t1 <= _SkyUrbanAir.x || t1 <= t0) return;
+    float2 x = saturate((float2(t0, t1) - _SkyUrbanAir.x) * _SkyUrbanAir.y);
+    float2 ramp = x * x * (3 - 2 * x);
+    float weather = lerp(0.82, 1.38, saturate(_SkyAir.y * 0.36));
+    float depth = _SkyUrbanAir.w * (ramp.y - ramp.x) * exp(-max(0, h) * _SkyUrbanAir.z);
+    float3 sigma = float3(0.90, 1.0, 1.12) * (weather * depth / max(1e-6, t1 - t0));
+    float day = smoothstep(-0.135, 0.32, _SkySun.y);
+    float edge = 1 - smoothstep(0, 0.24, abs(_SkySun.y));
+    float forward = pow(saturate(dot(dir, _SkySun.xyz)), 6);
+    float3 diffuse = lerp(float3(0.009, 0.014, 0.029), float3(0.36, 0.48, 0.60) * (_SkySun.w / 15), day);
+    float3 glow = float3(0.45, 0.20, 0.08) * edge * (0.24 + forward) * visibility;
+    extinction += sigma;
+    source += sigma * (diffuse * _SkyFarTint.rgb + glow);
+}
+
+// Azimuth, elevation, squared distance. A world-aligned volume is reusable across
+// camera rotations and changes in FOV. Slice zero is the identity for near surfaces.
+[numthreads(8, 8, 1)]
+#ifdef SKY_RGB
+void AerialPerspectiveRGB(uint3 id : SV_DispatchThreadID)
+#else
+void AerialPerspective(uint3 id : SV_DispatchThreadID)
+#endif
+{
+    float3 dir = TsSkyDirection((id.xy + 0.5) / float2(64, 32));
+    float h = _SkyView.x;
+    float3 origin = float3(0, TsRadius + h, 0);
+    float2 sunPhase = TsPhase(dot(dir, _SkySun.xyz));
+    float2 moonPhase = TsPhase(dot(dir, _SkyMoon.xyz));
+    float3 through = 1, scatter = 0;
+    float end = TsRayLength(h, dir.y);
+    float3 tint = TsTint(dir.y) * lerp(0.52, 1.0, _SkyWind.w);
+    float3 horizon = TsNight(dir.y) + TsDuskGlow(dir) * tint;
+    _SkyVolumeOutput[uint3(id.xy, 0)] = float4(0, 0, 0, 1);
+#ifdef SKY_RGB
+    _SkyTransmissionOutput[uint3(id.xy, 0)] = 1;
+#endif
+    float t0 = 0;
+    [loop] for (int i = 1; i < 32; ++i)
+    {
+        float t1 = min(end, _TsukuyomiAerialParams.y * (i * i / 961.0));
+        float t = 0.5 * (t1 + t0);
+        float alt = TsAltitude(h, dir.y, t);
+        TsMedium air = TsAirAt(alt);
+        float3 up = normalize(origin + dir * t);
+        float visibility = TsAirVisibility(dir * t, alt);
+        float3 source = TsSource(air, alt, up, sunPhase, moonPhase, visibility);
+        TsDistantAir(t, alt, dir, up, visibility, air.extinction, source);
+        UrbanAir(t0, t1, alt, dir, visibility, air.extinction, source);
+        float3 dt;
+        scatter += through * source * TsSegment(air.extinction, (t1 - t0) * _TsukuyomiAerialParams.z, dt);
+        through *= dt;
+        float T = dot(through, 1.0 / 3.0);
+        float3 radiance = scatter * tint + horizon * (1 - T);
+        _SkyVolumeOutput[uint3(id.xy, i)] = float4(clamp(radiance, 0, 64000), saturate(T));
+#ifdef SKY_RGB
+        _SkyTransmissionOutput[uint3(id.xy, i)] = float4(saturate(through), 1);
+#endif
+        t0 = t1;
+    }
+}
+
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/SkyAtmosphere/SkyClouds.hlsl"
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/SkyAtmosphere/SkyCloudInterior.hlsl"
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/SkyAtmosphere/SkyCloudReconstruction.hlsl"
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/SkyAtmosphere/SkyEnvironment.hlsl"
+
+Texture2D<float4> _SkyLowMap, _SkyMiddleMap, _SkyIceMap;
+SamplerState sampler_SkyMiddleMap;
+float4 _SkyStack; // width, height, has middle, has ice
+[numthreads(8, 8, 1)]
+void CloudStack(uint3 id : SV_DispatchThreadID)
+{
+    float2 uv = (id.xy + 0.5) / _SkyStack.xy;
+    float4 low = _SkyLowMap[id.xy];
+    float4 middle = float4(0, 0, 0, 1), ice = middle;
+    if (_SkyStack.z > 0) middle = _SkyMiddleMap.SampleLevel(sampler_SkyMiddleMap, uv, 0);
+    if (_SkyStack.w > 0) ice = _SkyIceMap.SampleLevel(sampler_SkyMiddleMap, uv, 0);
+    _SkyOutput[id.xy] = uv.y >= 0.5 ? TsOverCloud(low, TsOverCloud(middle, ice)) :
+        TsOverCloud(ice, TsOverCloud(middle, low));
+}

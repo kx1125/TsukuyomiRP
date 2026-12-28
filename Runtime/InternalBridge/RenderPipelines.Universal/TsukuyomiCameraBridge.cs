@@ -5,6 +5,26 @@ namespace UnityEngine.Rendering.Universal
     // Compiled by the existing URP asmref. Keep 17.7 internal access on this side of the boundary.
     internal static class TsukuyomiCameraBridge
     {
+        // Before URP has built CameraData, query the selected asset without instantiating a renderer.
+        internal static bool TryGetBaseRendererData(Camera camera, out ScriptableRendererData data)
+        {
+            data = null;
+            var asset = UniversalRenderPipeline.asset;
+            if (!asset) return false;
+            int index = -1;
+            if (camera.cameraType == CameraType.Game && camera.TryGetComponent<UniversalAdditionalCameraData>(out var extra))
+            {
+                if (extra.renderType != CameraRenderType.Base) return false;
+                index = extra.rendererIndex;
+            }
+            var renderers = asset.rendererDataList;
+            if ((uint)index >= (uint)renderers.Length || !renderers[index])
+                index = asset.m_DefaultRendererIndex;
+            if ((uint)index >= (uint)renderers.Length) return false;
+            data = renderers[index];
+            return data != null;
+        }
+
         // Use the per-camera resolution of Auto and actual temporal eligibility, never the asset's first choice.
         internal static int TemporalPath(UniversalCameraData camera)
             => System.HashCode.Combine((int)camera.imageScalingMode,

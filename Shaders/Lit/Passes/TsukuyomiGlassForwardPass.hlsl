@@ -109,6 +109,7 @@ void GlassInitializeInputData(GlassVaryings input, half3 normalTS, out InputData
 }
 
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiUrpLighting.hlsl"
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/SkyAtmosphere/AerialPerspective.hlsl"
 
 void GlassInitializeBakedGIData(GlassVaryings input, inout InputData inputData)
 {
@@ -419,19 +420,21 @@ void GlassForwardFragment(GlassVaryings input, out half4 outColor : SV_Target0)
 #if defined(_GLASS_PRESERVE_HIGHLIGHTS)
     // Premultiply the mirror coverage only. Highlights attenuate in fog but add no extra fog color.
     half coverage = transmissionOpacity * reflectionMask;
-    half3 surface = TsukuyomiFoggedColor(environmentReflection, inputData.fogCoord) * coverage;
-    half3 highlights = TsukuyomiCompositeTransmission(matCap + directSpecularLighting,
+    half3 surface = TsukuyomiFoggedColor(TsukuyomiApplyAerial(environmentReflection, inputData.positionWS), inputData.fogCoord) * coverage;
+    half3 highlightResponse = TsukuyomiAerialTransmission(matCap + directSpecularLighting, 0.0h, 1.0h, inputData.positionWS);
+    half3 highlights = TsukuyomiCompositeTransmission(highlightResponse,
         0.0h, 1.0h, -TransformWorldToView(inputData.positionWS).z);
     outColor = half4(surface + highlights * transmissionOpacity, coverage);
 #else
     half3 color = environmentReflection + matCap + directSpecularLighting;
-    color = TsukuyomiFoggedColor(color, inputData.fogCoord);
+    color = TsukuyomiFoggedColor(TsukuyomiApplyAerial(color, inputData.positionWS), inputData.fogCoord);
     outColor = half4(color, transmissionOpacity * reflectionMask);
 #endif
 #else
     half3 color = lerp(transmission, environmentReflection + matCap, reflectionMask)
         + directSpecularLighting;
     half visibility = 1.0h - reflectionMask;
+    color = TsukuyomiAerialTransmission(color, transmission * visibility, tint * visibility, inputData.positionWS);
     color = TsukuyomiCompositeTransmission(color, transmission * visibility, tint * visibility,
         -TransformWorldToView(inputData.positionWS).z);
 

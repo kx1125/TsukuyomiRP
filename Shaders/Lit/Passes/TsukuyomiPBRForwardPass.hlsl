@@ -127,6 +127,9 @@ void TsukuyomiPBRInitializeInputData(TsukuyomiPBRVaryings input, half3 normalTS,
 }
 
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiUrpLighting.hlsl"
+#if defined(_SURFACE_TYPE_TRANSPARENT) && !defined(_ALPHAMODULATE_ON)
+    #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/SkyAtmosphere/AerialPerspective.hlsl"
+#endif
 
 void TsukuyomiPBRInitializeBakedGIData(TsukuyomiPBRVaryings input, inout InputData inputData)
 {
@@ -215,6 +218,9 @@ void TsukuyomiPBRForwardFragment(
     TsukuyomiPBRInitializeBakedGIData(input, inputData);
 
     URP_LIGHT_ACCUM4 color = TsukuyomiFragmentPBR(inputData, surfaceData, NormalizeNormalPerPixel(input.normalWS));
+#if defined(_SURFACE_TYPE_TRANSPARENT) && !defined(_ALPHAMODULATE_ON)
+    color.rgb = TsukuyomiAerialTransparent(color, inputData.positionWS, _SrcBlend, _DstBlend, 1);
+#endif
     color.rgb = TsukuyomiFoggedColor(color.rgb, inputData.fogCoord);
     color.a = OutputAlpha(color.a, IsSurfaceTypeTransparent());
 #if defined(_ALPHAMODULATE_ON)

@@ -25,6 +25,8 @@ half _IndirectSpecularIntensity;
 half _HorizonOcclusionPower;
 half _Fsr3ReactiveScale;
 half _Fsr3CompositionScale;
+float _SrcBlend;
+float _DstBlend;
 UNITY_TEXTURE_STREAMING_DEBUG_VARS;
 CBUFFER_END
 

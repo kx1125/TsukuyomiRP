@@ -40,6 +40,7 @@ namespace Tsukuyomi.Rendering
             // Run after world shadow atlases and before AO, screen-space shadows and GBuffer.
             const RenderPassEvent stage = RenderPassEvent.BeforeRenderingPrePasses - 1;
             var draw = plan.Add(this, stage);
+            plan.Requires(draw, SkyRuntime.Capability, optional: true);
             plan.After(plan.AddNative(new RestoreCamera(this), stage, () => _configured), draw);
             plan.After(plan.AddNative(new ReleaseReflection(this), RenderPassEvent.AfterRenderingTransparents,
                 () => _configured), draw);
@@ -77,9 +78,26 @@ namespace Tsukuyomi.Rendering
         {
             private readonly TsukuyomiPlanarReflectionPass _owner;
             internal RestoreCamera(TsukuyomiPlanarReflectionPass owner) => _owner = owner;
+            private sealed class MirrorData { public SkyFrame Sky; }
             public override void RecordRenderGraph(RenderGraph graph, ContextContainer frame)
             {
                 if (!_owner._recorded) return;
+                // The mirror is still using its oblique inverse VP here. Integrate against
+                // its own depth before restoring the main view or exposing the mirror mips.
+                var sky = frame.Contains<SkyFrame>() ? frame.Get<SkyFrame>() : null;
+                if (sky != null && sky.MirrorDepth.IsValid() && sky.HasDepthEffect)
+                {
+                    using var builder = graph.AddRasterRenderPass<MirrorData>("Tsukuyomi Mirror Aerial Perspective", out var data);
+                    data.Sky = sky;
+                    sky.ReadDepthClouds(builder, false);
+                    if (sky.Aerial.IsValid()) builder.UseTexture(sky.Aerial, AccessFlags.Read);
+                    if (sky.AirRGB.IsValid()) builder.UseTexture(sky.AirRGB, AccessFlags.Read);
+                    builder.UseTexture(sky.MirrorDepth, AccessFlags.Read);
+                    builder.SetRenderAttachment(sky.MirrorColor, 0, AccessFlags.ReadWrite);
+                    Publish(builder, sky.MirrorColor);
+                    builder.SetRenderFunc(static (MirrorData d, RasterGraphContext ctx) =>
+                        d.Sky.DrawAerial(ctx.cmd, d.Sky.MirrorDepth, true));
+                }
                 var resources = frame.Get<UniversalResourceData>();
                 TsukuyomiCameraBridge.Restore(graph, frame, resources.activeColorTexture.IsValid()
                     ? resources.activeColorTexture : resources.activeDepthTexture);
@@ -180,6 +198,7 @@ namespace Tsukuyomi.Rendering
             public Vector3 ReflectedCameraPosition;
             public RendererListHandle RendererList;
             public RendererListHandle SkyboxRendererList;
+            public SkyFrame Atmosphere;
             public Rect ReflectionViewport;
             public Rect CameraViewport;
             public Vector4 TexelSize;
@@ -285,10 +304,10 @@ namespace Tsukuyomi.Rendering
                 rendererList = context.RenderGraph.CreateRendererList(
                     new RendererListParams(reflectionCullResults, drawingSettings, filteringSettings));
             }
-            RendererListHandle skyboxRendererList = context.RenderGraph.CreateSkyboxRendererList(
-                camera,
-                skyboxProjection,
-                reflectionView);
+            var atmosphere = context.FrameData.Contains<SkyFrame>() ? context.FrameData.Get<SkyFrame>() : null;
+            RendererListHandle skyboxRendererList = atmosphere == null
+                ? context.RenderGraph.CreateSkyboxRendererList(camera, skyboxProjection, reflectionView)
+                : default;
 
             TextureHandle reflectionColor = context.RenderGraph.CreateTexture(CreateColorDesc(colorFormat, width, height));
             TextureHandle reflectionDepth = context.RenderGraph.CreateTexture(CreateDepthDesc(depthFormat, width, height));
@@ -296,12 +315,16 @@ namespace Tsukuyomi.Rendering
             context.Builder.UseAllGlobalTextures(true);
             context.Builder.SetRenderAttachment(reflectionColor, 0, AccessFlags.Write);
             context.Builder.SetRenderAttachmentDepth(reflectionDepth, AccessFlags.Write);
-            context.Builder.UseRendererList(skyboxRendererList);
+            if (atmosphere != null) atmosphere.Read(context.Builder);
+            else context.Builder.UseRendererList(skyboxRendererList);
             if (passData.DrawGeometry) context.Builder.UseRendererList(rendererList);
             context.Builder.AllowGlobalStateModification(true);
-            context.Builder.SetGlobalTextureAfterPass(reflectionColor, TextureId);
-            context.Builder.SetGlobalTextureAfterPass(reflectionColor, LegacyCorrectTextureId);
-            context.Builder.SetGlobalTextureAfterPass(reflectionColor, LegacyMisspelledTextureId);
+            if (atmosphere != null && atmosphere.HasDepthEffect && passData.DrawGeometry)
+            {
+                atmosphere.MirrorColor = reflectionColor;
+                atmosphere.MirrorDepth = reflectionDepth;
+            }
+            else Publish(context.Builder, reflectionColor);
 
             UniversalResourceData resourceData = context.FrameData.Get<UniversalResourceData>();
             if (passData.DrawGeometry && resourceData.mainShadowsTexture.IsValid())
@@ -324,6 +347,7 @@ namespace Tsukuyomi.Rendering
             passData.ReflectedCameraPosition = reflectedCameraPosition;
             passData.RendererList = rendererList;
             passData.SkyboxRendererList = skyboxRendererList;
+            passData.Atmosphere = atmosphere;
 
             _recorded = true;
             context.SetRenderFunc(passData, static (state, graphContext) =>
@@ -339,7 +363,8 @@ namespace Tsukuyomi.Rendering
                 TsukuyomiCameraBridge.SetMirrorLighting(cmd, state.Camera, state.Lights, state.Mode, true);
                 TsukuyomiCameraBridge.SetMirrorMatrices(cmd, state.ReflectionView, state.SkyboxProjection, flipped);
                 cmd.SetInvertCulling(!state.InvertCulling);
-                cmd.DrawRendererList(state.SkyboxRendererList);
+                if (state.Atmosphere != null) state.Atmosphere.Draw(cmd);
+                else cmd.DrawRendererList(state.SkyboxRendererList);
                 if (state.DrawGeometry)
                 {
                     TsukuyomiCameraBridge.SetMirrorMatrices(cmd, state.ReflectionView, state.ReflectionProjection, flipped);
@@ -351,6 +376,13 @@ namespace Tsukuyomi.Rendering
                 cmd.SetGlobalVector(TexelSizeId, state.TexelSize);
                 graphContext.cmd.SetGlobalInt(EnabledId, 1);
             });
+        }
+
+        private static void Publish(IRasterRenderGraphBuilder builder, TextureHandle color)
+        {
+            builder.SetGlobalTextureAfterPass(color, TextureId);
+            builder.SetGlobalTextureAfterPass(color, LegacyCorrectTextureId);
+            builder.SetGlobalTextureAfterPass(color, LegacyMisspelledTextureId);
         }
 
         private static void RecordClear(in RasterPassContext context)

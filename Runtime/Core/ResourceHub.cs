@@ -121,6 +121,10 @@ namespace Tsukuyomi.Rendering
 
         /// <param name="reallocated">True on first access after allocation or invalidation. Initialize before reading.</param>
         public RTHandle GetOrCreateHistoryTexture(string key, in RenderTextureDescriptor desc, out bool reallocated)
+            => GetOrCreateHistoryTexture(key, desc, out reallocated, allowGradualZoom: false);
+
+        internal RTHandle GetOrCreateHistoryTexture(string key, in RenderTextureDescriptor desc,
+            out bool reallocated, bool allowGradualZoom)
         {
             ValidateKey(key);
             if (_historyTextures.TryGetValue(key, out HistoryEntry entry)
@@ -128,7 +132,7 @@ namespace Tsukuyomi.Rendering
                 && entry.Handle.rt != null && entry.Handle.rt.IsCreated())
             {
                 reallocated = _cameraData != null && entry.Invocation != _invocation
-                    && !entry.Continuity.Advance(_cameraData);
+                    && !entry.Continuity.Advance(_cameraData, allowGradualZoom);
                 entry.Invocation = _invocation;
                 return entry.Handle;
             }

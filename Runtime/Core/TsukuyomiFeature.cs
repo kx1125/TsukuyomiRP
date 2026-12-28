@@ -9,6 +9,17 @@ namespace Tsukuyomi.Rendering
     public sealed class TsukuyomiFeature : ScriptableRendererFeature
     {
         public TsukuyomiPipelineProfile Profile;
+
+        // Scene-local overrides never assign the renderer asset's serialized Profile.
+        internal TsukuyomiPipelineProfile ResolvedProfile
+        {
+            get
+            {
+                var clock = TsukuyomiTimeOfDay.Active;
+                return clock ? clock.ResolveProfile(Profile) : Profile;
+            }
+        }
+
         [System.NonSerialized] private TsukuyomiTemporalData.Observer _observer;
         [System.NonSerialized] private TsukuyomiPipelineProfile _source;
         [System.NonSerialized] private PassSession _session;
@@ -29,7 +40,7 @@ namespace Tsukuyomi.Rendering
         public override void OnCameraPreCull(ScriptableRenderer renderer, in CameraData cameraData)
         {
             RestoreCull();
-            if (!isActive || _suspended || !Profile) return;
+            if (!isActive || _suspended || !ResolvedProfile) return;
             // RendererList material choices are captured by the main cull, before AddRenderPasses.
             SynchronizeProfile();
             _session.PrepareReceivers(in cameraData);
@@ -67,21 +78,27 @@ namespace Tsukuyomi.Rendering
             // A retained renderer can resume without Create after a lifecycle transition.
             RegisterCallbacks();
             _renderingContext = true;
-            int switches = Profile ? Profile.SwitchSignature() : 0;
-            if (ConfigurationChanged(switches))
+            var profile = ResolvedProfile;
+            int switches = profile ? profile.SwitchSignature() : 0;
+            if (ConfigurationChanged(profile, switches))
             {
-                Retire(); _source = Profile; _revision = Profile ? Profile.Revision : -1; _switches = switches;
-                if (Profile)
+                Retire();
+                _source = profile;
+                _revision = profile ? profile.Revision : -1;
+                _switches = switches;
+                if (profile)
                 {
-                    _session = new PassSession(Profile);
-                    foreach (var error in _session.Errors) Debug.LogError("Tsukuyomi Profile: " + error, Profile);
+                    _session = new PassSession(profile);
+                    foreach (var error in _session.Errors) Debug.LogError("Tsukuyomi Profile: " + error, profile);
                 }
             }
         }
 
-        private bool ConfigurationChanged(int switches)
-            => !ReferenceEquals(_source, Profile) || (Profile && _session == null) || (!Profile && _session != null)
-                || (Profile && (_revision != Profile.Revision || switches != _switches));
+        private bool ConfigurationChanged(TsukuyomiPipelineProfile profile, int switches)
+        {
+            return !ReferenceEquals(_source, profile) || (profile && _session == null) || (!profile && _session != null)
+                || (profile && (_revision != profile.Revision || switches != _switches));
+        }
         private void ResetConfiguration() { _source = null; _revision = -1; _switches = 0; }
         private void Retire() { if (_session != null) { _retired.Add(_session); _session = null; } }
         private void BeginContext(ScriptableRenderContext context, List<Camera> cameras) => _renderingContext = true;
@@ -97,7 +114,8 @@ namespace Tsukuyomi.Rendering
             _renderingContext = false;
             // A removed camera need not render again to release its resources. Likewise, a Profile
             // edit/switch must retire the old snapshot even when no camera enqueues this feature.
-            if (!isActive || _suspended || ConfigurationChanged(Profile ? Profile.SwitchSignature() : 0))
+            var profile = ResolvedProfile;
+            if (!isActive || _suspended || ConfigurationChanged(profile, profile ? profile.SwitchSignature() : 0))
             { Retire(); ResetConfiguration(); }
             _session?.EndContext();
             DisposeRetired();

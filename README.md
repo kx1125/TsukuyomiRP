@@ -6,18 +6,20 @@ TsukuyomiRP adds profile-driven RenderGraph passes, stylized lighting, shadows a
 
 | Release | Editor | Render pipeline | Tested configuration |
 | --- | --- | --- | --- |
-| [6.7/v0.2.0](CHANGELOG.md) | Unity 6000.7.0f1 | URP and Core 17.7.0 | Windows Editor, D3D12, Forward+, RTX 4090 |
+| [6.7/v0.3.0](CHANGELOG.md) | Unity 6000.7.0f1 | URP and Core 17.7.0 | Windows Editor, D3D12, Forward+, RTX 4090 |
 
-The Unity 6.7 release line starts a separate version series at package version `0.1.0`. Use the full Git tag `6.7/v0.2.0`. The unprefixed `v0.1.0` belongs to the older series. Existing projects should keep their matching release. The Unity 6.7 API requires new upscaling settings and provides no automatic migration of older assets.
+The Unity 6.7 release line starts a separate version series at package version `0.1.0`. Use the full Git tag `6.7/v0.3.0`. The unprefixed `v0.1.0` belongs to the older series. Existing projects should keep their matching release. The Unity 6.7 API requires new upscaling settings and provides no automatic migration of older assets.
 
-**New in 0.2.0.** The [native rendering guide](Documentation~/NativeRendering.md) covers SSR, native SSAO and GTAO, Fixed Exposure, AgX and Bloom. The [shadow guide](Documentation~/ShadowValidation.md) covers per-object atlas settings, native shadow ownership, PCSS gradients and contact filtering. The [lighting and reflection guide](Documentation~/LightingAndReflections.md) covers fog lights, loaded APV data, automatic planar receivers, transparent water and mirror lighting limits. The [character and toon guide](Documentation~/CharacterAndToon.md) covers face anchors, hair textures, skin diffusion and environment light bands. See [first-person views and particle decals](Documentation~/FirstPersonAndDecals.md) for custom culling, depth, FSR3 masks and Shuriken setup.
+**New in 0.3.0.** [Sky and time of day](#sky-and-time-of-day) adds a scene clock, atmospheric scattering, volumetric clouds and Froxel fog. These are opt-in features. Existing profiles can keep their current sky and fog settings.
+
+**Rendering guides.** The [native rendering guide](Documentation~/NativeRendering.md) covers SSR, native SSAO and GTAO, Fixed Exposure, AgX and Bloom. The [shadow guide](Documentation~/ShadowValidation.md) covers per-object atlas settings, native shadow ownership, PCSS gradients and contact filtering. The [lighting and reflection guide](Documentation~/LightingAndReflections.md) covers fog lights, loaded APV data, automatic planar receivers, transparent water and mirror lighting limits. The [character and toon guide](Documentation~/CharacterAndToon.md) covers face anchors, hair textures, skin diffusion and environment light bands. See [first-person views and particle decals](Documentation~/FirstPersonAndDecals.md) for custom culling, depth, FSR3 masks and Shuriken setup.
 
 ## Install
 
 Install Git and Git LFS before opening Unity. In **Window > Package Management > Package Manager**, select **Install package from git URL** and paste the following URL.
 
 ```text
-https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.2.0
+https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.3.0
 ```
 
 For a version-controlled project, merge this dependency into `Packages/manifest.json` and keep the other entries.
@@ -25,12 +27,12 @@ For a version-controlled project, merge this dependency into `Packages/manifest.
 ```json
 {
   "dependencies": {
-    "tsukuyomi.render-pipelines.universal": "https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.2.0"
+    "tsukuyomi.render-pipelines.universal": "https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.3.0"
   }
 }
 ```
 
-For a local installation, check out `6.7/v0.2.0`, run `git lfs pull` and install the root `package.json` from disk.
+For a local installation, check out `6.7/v0.3.0`, run `git lfs pull` and install the root `package.json` from disk.
 
 ## Set up a renderer
 
@@ -55,6 +57,16 @@ Settings resolve from node defaults, then checked Volume fields, then explicit c
 ## Native rendering
 
 Place the URP **Screen Space Reflection** and **Screen Space Ambient Occlusion** features before **Tsukuyomi Feature**. Use the camera's Volume to choose the active effects. For material shading leave **After Opaque** off. Native AO takes precedence over custom GTAO per camera. Opt into **Apply Gradient To Native AO** on the GTAO node for styling.
+
+## Sky and time of day
+
+1. In the Pipeline Profile, add **Environment > Sky Atmosphere** at **Before Skybox** and click **Save & Apply**. Use a perspective Base camera with a **Skybox** background. Create an atmosphere asset with **Create > TsukuyomiRP > Sky Atmosphere** and assign it to the node.
+2. Add **Rendering > Tsukuyomi Time Of Day** to one object in the active scene. Assign a directional **Key Light** and a game **Environment Camera**. Set **Hours** to `17.5` to preview sunset, then enable **Run Clock**. **Minutes Per Day** controls the duration of a full cycle.
+3. For exposure and color by time of day, create **TsukuyomiRP > Daylight Grading**, assign it to **Daylight** and enable camera post-processing. Use **Smooth Environment** to blend ambient light and reflections, and **Stabilize Twilight** to soften the day-to-night transition.
+4. Enable **Volumetric Clouds** and **Temporal Clouds** on the sky node. Use **Weather Blend** on the clock to move between two weather presets. For shadows on the ground, enable **Cast Cloud Shadows** and URP **Light Cookies**, and leave the directional light's cookie slot free. For flight through cloud layers, enable **Cloud Flight** on the atmosphere asset.
+5. For local light shafts and fog, add **VolumeLight** at **BeforePostProcess** and enable **Froxel Fog**, main light contribution and **Follow Time Of Day Weather**. Adjust density and distance in **TsukuyomiRP > Volume Light**. Enable **Froxel Local Volumes** to use **Tsukuyomi Local Fog** boxes and ellipsoids in Add or Clear mode.
+
+The full path needs compute shaders, 3D textures and compatible floating-point texture formats. Ambient and reflection updates require asynchronous GPU readback. For scripted time control, disable **Run Clock** and call `clock.SetTime(hours)`. Use `clock.RequestEnvironmentUpdate()` after a time jump and `UpscalingController.ResetHistory(camera)` after a camera cut.
 
 ## Post-processing
 

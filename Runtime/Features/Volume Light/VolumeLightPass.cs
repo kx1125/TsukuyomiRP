@@ -14,6 +14,49 @@ namespace Tsukuyomi.Rendering
         public VolumeLightPass() => InjectionPoint = InjectionPoint.BeforePostProcess;
         public override string Name => "VolumeLight";
 
+        public enum FroxelResolution { Medium, High, Ultra }
+
+        [Tooltip("Light a camera volume before transparents. The original half-resolution ray march remains available as a fallback.")]
+        public bool FroxelFog;
+        [Tooltip("Medium: 12 px / 64 near slices. High: 8 px / 64. Ultra: 8 px / 128. The optional far grid adds 50% more slices.")]
+        public FroxelResolution FroxelQuality = FroxelResolution.High;
+        [Tooltip("Diffuse illumination from the sky and cloud hemisphere, relative to the local extinction coefficient.")]
+        [Range(0, 2)] public float FroxelSkyScattering = 0.55f;
+        [Tooltip("Additional density halvings between Base Height and Maximum Height. Zero keeps linear height fog.")]
+        [Range(0, 8)] public float FroxelHeightFalloff;
+        [Tooltip("Extra density relative to the main layer at Base Height. Set to zero to disable low mist.")]
+        [Range(0, 3)] public float FroxelGroundMist;
+        [Tooltip("Height above the base at which the extra mist is half as dense.")]
+        [Min(0.1f)] public float FroxelMistHeight = 5;
+        public bool TemporalFroxels = true;
+        [Tooltip("Upper limit for reprojected local scattering. Changes in visibility, lighting and density reduce the weight.")]
+        [Range(0, 0.97f)] public float FroxelHistoryWeight = 0.88f;
+
+        [Header("Froxel media")]
+        [Tooltip("Collect visible Tsukuyomi Local Fog components. Local fog works even when the height layer has zero density.")]
+        public bool FroxelLocalVolumes;
+        [Tooltip("Scale additive local densities without changing the strength of clear volumes.")]
+        [Range(0, 4)] public float FroxelLocalMultiplier = 1;
+        [Tooltip("Global noise mix for the height layer and authored banks. Zero skips building the noise field.")]
+        [Range(0, 1)] public float FroxelNoiseWeight = 1;
+        [Tooltip("Amount of 3D erosion on the height layer. Local volumes have their own noise amount and scale.")]
+        [Range(0, 1)] public float FroxelNoise;
+        [Min(0.5f)] public float FroxelNoiseScale = 42;
+        [Tooltip("Strength of the three-dimensional flow distortion. Zero gives pure wind advection.")]
+        [Range(0, 1)] public float FroxelTurbulence = 0.45f;
+        [Tooltip("Wind velocity in metres per second when no Time Of Day is active.")]
+        public Vector3 FroxelWind = new Vector3(1.2f, 0, 0.3f);
+        [Header("Froxel distance extension")]
+        [Tooltip("Absolute outer distance in metres. Above Volume Light Distance, add extra slices without stretching the near grid.")]
+        [Range(0, 4096)] public float FroxelFarDistance;
+        [Tooltip("Relative height fog density beyond the near grid. Does not scale local volumes.")]
+        [Range(0, 1)] public float FroxelFarMultiplier = 0.15f;
+        [Tooltip("Render a separate directional shadow map for fog outside the camera's normal shadow range.")]
+        public bool FroxelFarShadows;
+        [Range(0, 1)] public float FroxelFarShadowStrength = 1;
+        public enum FogShadowResolution { Low = 512, Medium = 1024, High = 2048 }
+        public FogShadowResolution FroxelShadowMap = FogShadowResolution.Medium;
+
         [Range(0.0f, 512.0f)]
         public float VolumeLightDistance = 64.0f;
 
@@ -27,6 +70,8 @@ namespace Tsukuyomi.Rendering
 
         [Range(0.0f, 1.0f)]
         public float VolumeLightDensity = 0.2f;
+        [Tooltip("Multiply resolved density by the active Time Of Day weather. Off preserves a fixed local fog volume.")]
+        public bool FollowTimeOfDayWeather;
 
         [Min(0.05f)]
         public float VolumeLightAttenuationDistance = 128.0f;
@@ -61,21 +106,32 @@ namespace Tsukuyomi.Rendering
     }
 
     [System.Serializable]
+    [Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     internal sealed class TsukuyomiVolumetricFogPass : GraphFeaturePass
     {
         private readonly VolumeLightPass _defaults;
+        private FroxelFogPass _froxel;
         private bool _prepared;
         public TsukuyomiVolumetricFogPass(VolumeLightPass settings) => _defaults = settings;
         public override void Build(PassPlanBuilder plan)
         {
+            if (_defaults.FroxelFog)
+            {
+                _froxel = new FroxelFogPass(_defaults.FroxelQuality);
+                _froxel.Build(plan);
+            }
             var stage = RenderPassEvent.BeforeRenderingPostProcessing - 3;
             plan.Add(this, stage, () => _prepared);
         }
 
         public override void PrepareRecording(in PassCameraContext context, ref RenderingData data)
         {
-            _prepared = context.AllowsPostProcessing
-                && Configure(_defaults, context.Volumes?.GetComponent<TsukuyomiVolumeLightVolume>());
+            _prepared = false;
+            var volume = context.Volumes?.GetComponent<TsukuyomiVolumeLightVolume>();
+            _settings = TsukuyomiVolumeLightResolvedSettings.From(_defaults, volume);
+            if (_froxel != null && (_froxel.PrepareCamera(context, _settings) ||
+                context.Frame.CameraData.renderType == CameraRenderType.Overlay)) return;
+            _prepared = context.AllowsPostProcessing && _settings.IsActive && Configure(_defaults);
         }
         public override void Deactivate(Camera camera) => _prepared = false;
 
@@ -128,15 +184,11 @@ namespace Tsukuyomi.Rendering
 
         public override string Name => "Volume Light";
 
-        private bool Configure(VolumeLightPass profile, TsukuyomiVolumeLightVolume volume)
+        private bool Configure(VolumeLightPass profile)
         {
             _profile = profile;
 
             if (profile == null)
-                return false;
-
-            _settings = TsukuyomiVolumeLightResolvedSettings.From(profile, volume);
-            if (!_settings.IsActive)
                 return false;
 
             if (!TsukuyomiRenderPipelineResourcesProvider.TryGet(out TsukuyomiRenderPipelineResources resources))

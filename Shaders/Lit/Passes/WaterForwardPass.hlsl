@@ -15,6 +15,7 @@
 
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiEnvironmentReflection.hlsl"
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiUrpLighting.hlsl"
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/SkyAtmosphere/AerialPerspective.hlsl"
 
 struct WaterAttributes
 {
@@ -213,6 +214,7 @@ half4 WaterForwardFragment(WaterVaryings input) : SV_Target
 #endif
 
     half3 throughput = transmittance * ((1.0h - saturate(fresnel)) * (1.0h - foamMask));
+    waterColor = TsukuyomiAerialTransmission(waterColor, refractedScene * throughput, throughput, input.positionWS);
     half3 result = TsukuyomiCompositeTransmission(waterColor, refractedScene * throughput, throughput, waterEyeDepth);
 #if !defined(_WATER_SURFACE_ONLY)
     // The opaque copy is already fogged and pre-exposed.

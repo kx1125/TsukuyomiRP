@@ -1,0 +1,158 @@
+#pragma kernel FogSkyLight
+#pragma kernel ScatterFog
+#pragma kernel IntegrateFog
+#pragma target 5.0
+#pragma multi_compile_local _ FOG_MAIN_SINGLE FOG_MAIN_CASCADE
+#pragma multi_compile_local _ FOG_ADD_SHADOWS
+#pragma multi_compile_local _ FOG_MAIN_COOKIE
+#pragma multi_compile_local _ FOG_ADD_COOKIE
+#pragma multi_compile _ PROBE_VOLUMES_L1 PROBE_VOLUMES_L2
+
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/SkyAtmosphere/SkyMapping.hlsl"
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/SkyAtmosphere/FroxelFog.hlsl"
+
+Texture2D<float3> _FogSky;
+Texture2D<float4> _FogClouds;
+SamplerState sampler_FogSky, sampler_FogClouds;
+float4 _FogAmbient;
+RWTexture2D<float4> _FogSkyOutput;
+groupshared float3 TsSkySum[64];
+
+[numthreads(8, 8, 1)]
+void FogSkyLight(uint i : SV_GroupIndex)
+{
+    float3 value = _FogAmbient.rgb;
+    if (_FogAmbient.w > 0)
+    {
+        float radius = sqrt((i + 0.5) / 64.0);
+        float sine, cosine;
+        sincos(2.39996323 * i, sine, cosine);
+        float3 dir = float3(sine * radius, sqrt(1 - radius * radius), cosine * radius);
+        value = _FogSky.SampleLevel(sampler_FogSky, TsSkyUV(dir), 0);
+        if (_FogAmbient.w > 1)
+        {
+            float4 layer = _FogClouds.SampleLevel(sampler_FogClouds, _FogAmbient.w > 2 ? TsFlightUV(dir) : TsCloudUV(dir), 0);
+            value = value * layer.a + layer.rgb;
+        }
+    }
+    TsSkySum[i] = max(0, value);
+    GroupMemoryBarrierWithGroupSync();
+    [unroll] for (uint stride = 32; stride > 0; stride >>= 1)
+    {
+        if (i < stride) TsSkySum[i] += TsSkySum[i + stride];
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (i == 0) _FogSkyOutput[uint2(0, 0)] = float4(TsSkySum[0] / 64, 1);
+}
+
+float4x4 _FogRays;
+RWTexture3D<float4> _FogOutput;
+
+float3 TsFogRay(float2 uv)
+{
+    return normalize(mul(_FogRays, float4(uv * 2 - 1, 0, 1)).xyz);
+}
+
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/SkyAtmosphere/FroxelLighting.hlsl"
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/SkyAtmosphere/FroxelMedia.hlsl"
+
+[numthreads(8, 8, 4)]
+void ScatterFog(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id >= (uint3)_TsFroxelGrid.xyz)) return;
+    float2 uv = (id.xy + 0.5) / _TsFroxelGrid.xy;
+    float3 ray = TsFogRay(uv);
+    float s0 = TsFroxelDistance(id.z / _TsFroxelGrid.z);
+    float s1 = TsFroxelDistance((id.z + 1) / _TsFroxelGrid.z);
+    float ds = s1 - s0;
+    float s = 0.5 * (s0 + s1);
+    float3 fromEye = ray * s;
+    float3 center = _FogEye.xyz + fromEye;
+    float2 lighting;
+    float4 optical = TsFogMediumAt(ray, s, ds, center, lighting);
+    if (optical.a <= 0)
+    {
+        _FogOutput[id] = 0;
+        return;
+    }
+    // Keep history on the regular grid. Only the lighting samples follow the medium.
+    s = lighting.x;
+    ds = lighting.y;
+    center = _FogEye.xyz + ray * s;
+    float jitter = TsFogJitter(id);
+    float3 direct = TsFogSun(ray, center, ds, jitter);
+    float3 local = 0;
+    if (_FogMedium.w > 0)
+    {
+        float2 stepUV = rcp(_TsFroxelGrid.xy);
+        float3 dx = s * (TsFogRay(uv + float2(stepUV.x, 0)) - ray);
+        float3 dy = s * (TsFogRay(uv + float2(0, stepUV.y)) - ray);
+        [loop] for (uint i = 0; i < (uint)_FogMedium.w; ++i)
+            local += TsFogPunctual(ray, center, ds, jitter, _FogLights[i], dx, dy);
+    }
+    float sigma = optical.a * _FogMedium.x;
+    float3 source = optical.rgb * (direct + local + TsFogIndirect(uv, center));
+    source = TsFilterFog(fromEye, source, sigma, local);
+    _FogOutput[id] = clamp(float4(source, sigma), 0, 65504);
+}
+Texture3D<float4> _FogLocal, _FogAir, _FogAirRGB;
+SamplerState sampler_FogAir;
+float4 _FogAirParams;
+
+// Mean transmittance within a segment. Avoid cancellation in thin, clear-air segments.
+float TsFogMean(float tau)
+{
+    return tau < 0.005 ? 1 - tau * (0.5 - tau / 6) : (1 - exp(-tau)) / max(tau, 1e-7);
+}
+
+[numthreads(8, 8, 1)]
+void IntegrateFog(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint2)_TsFroxelGrid.xy)) return;
+    float2 uv = (id.xy + 0.5) / _TsFroxelGrid.xy;
+    float2 skyUV = TsSkyUV(TsFogRay(uv));
+    float4 air = float4(0, 0, 0, 1);
+    float3 residual = 0;
+    float3 through = 1;
+    float T = 1, start = 0;
+    [loop] for (uint z = 0; z < (uint)_TsFroxelGrid.z; ++z)
+    {
+        uint3 cell = uint3(id.xy, z);
+        float end = TsFroxelDistance((z + 1) / _TsFroxelGrid.z);
+        float ds = end - start;
+        float4 medium = _FogLocal.Load(int4(cell, 0));
+        float4 nextAir = air;
+        float3 nextT = through;
+        if (_FogAirParams.x > 0)
+        {
+            float q = sqrt(saturate(end * _FogAirParams.x));
+            float3 coord = float3(skyUV, (q * 31 + 0.5) / 32);
+            nextAir = _FogAir.SampleLevel(sampler_FogAir, coord, 0);
+            nextT = nextAir.a;
+            if (_FogAirParams.w > 0) nextT = _FogAirRGB.SampleLevel(sampler_FogAir, coord, 0).rgb;
+        }
+
+        // Store R = L_joint - T_fog * L_air so R + T_fog * (L_air + T_air * scene)
+        // works for both already-aerial opaque color and per-surface transparent lighting.
+        // Segment air radiance comes from the difference between consecutive LUT integrals.
+        float tauFog = ds * medium.a;
+        float trans = exp(-tauFog);
+        float3 tauAir = -log(clamp(nextT / max(through, 1e-6), 1e-6, 1));
+        float3 mean = TsFogMean(tauAir.x + tauFog);
+        float3 clearMean = TsFogMean(tauAir.x);
+        if (_FogAirParams.w > 0)
+        {
+            mean.yz = float2(TsFogMean(tauAir.y + tauFog), TsFogMean(tauAir.z + tauFog));
+            clearMean.yz = float2(TsFogMean(tauAir.y), TsFogMean(tauAir.z));
+        }
+        float3 local = through * medium.rgb * (ds * mean);
+        float3 correction = air.rgb * (1 - trans) + (nextAir.rgb - air.rgb) * (mean / clearMean - trans);
+        through = nextT;
+        residual += T * (local + correction);
+        T *= trans;
+        _FogOutput[cell] = float4(clamp(residual, 0, 65504), T);
+        air = nextAir;
+        start = end;
+    }
+}

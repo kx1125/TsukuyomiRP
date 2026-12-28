@@ -4,6 +4,22 @@ The Unity 6.7 series uses tags of the form `6.7/vX.Y.Z`. The package version con
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-28
+
+Install with `https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.3.0`. See [Sky and time of day](README.md#sky-and-time-of-day) for setup.
+
+### Added
+
+- Sky Atmosphere renders a scattering sky, sun, moon, stars and distance- and height-dependent aerial perspective, including a configurable urban haze layer.
+- Time Of Day drives a directional light, weather, cloud shadows and daylight grading. Ambient SH and filtered sky reflections can blend between captures. Scene-specific profile overrides keep the renderer asset unchanged.
+- Three cloud layers support terrain intersections, flight through the cloud volume, local lighting, scene shadows and per-layer temporal reconstruction.
+- VolumeLight offers an optional Froxel fog path with sky and light scattering, local fog and clearing volumes, wind-driven noise, distant shadows and temporal reprojection.
+
+### Changed
+
+- Planar reflections can reuse the dynamic sky. Transparent PBR, OpenPBR, toon, glass, water and particle shaders account for atmospheric attenuation and scattering.
+- Froxel history can tolerate gradual zoom while preserving camera-cut invalidation. Other effects keep their existing projection checks.
+
 ## [0.2.0] - 2026-12-26
 
 Install with `https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.2.0`.

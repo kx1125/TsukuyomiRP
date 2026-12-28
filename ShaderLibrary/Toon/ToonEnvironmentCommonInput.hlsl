@@ -15,6 +15,8 @@ float4 _BaseMap_ST;
 float4 _BaseMap_TexelSize;
 float4 _EnvironmentMap_TexelSize;
 float4 _NoiseMap_ST;
+float _SrcBlend;
+float _DstBlend;
 half4 _BaseColor;
 half4 _EmissionColor;
 half _Cutoff;

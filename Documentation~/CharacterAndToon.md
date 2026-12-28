@@ -2,6 +2,26 @@
 
 Use the Unity 6.7 development package with URP Forward or Forward+. Existing shader names, material property names, pass tags and texture packing are retained. No material conversion or global keyword is required.
 
+## CharacterNPR
+
+Choose **TsukuyomiRP/Lit/Character/CharacterNPR** for a character with several materials that need different combinations of toon shading, face shadows, iris parallax, anisotropic highlights and fabric sheen. Each material controls its own features. Existing CharacterStandard, CharacterFace and CharacterHair materials keep their current shaders.
+
+1. Import **Character NPR Materials** in Package Manager or create a material with the shader. The nine sample materials contain settings only. Supply your own textures.
+2. Assign the base map as sRGB. Use UV0, vertex normals and tangents. Set the base map tiling and offset for the shared UVs. Import packed data, masks and signed distance fields as linear textures.
+3. For a Unity normal map, choose **UnityNormal**. For packed texture data, choose **LinearRG**, **AG** or **SplitRG_BA**. The split layout uses RG for diffuse and BA for specular normals. Adjust both normal strengths as needed.
+4. Select the channels for metal, specular, occlusion and smoothness. For RMOE, select G for metallic, B for occlusion and R for smoothness, then enable **Invert Smoothness** and set **Specular Mask Weight** to zero. Use A for packed emission. Increase **Mask Weight** to apply the data.
+5. To reuse settings across materials, select a **Source Material** using CharacterNPR and click **Copy Settings and Keep Textures**. This copies numeric and colour values, including the surface mode, while retaining the destination texture assignments and base map transform. Undo restores the previous values.
+
+### Face orientation
+
+Set **Face SDF Weight** to zero for meshes without a face distance field. For a rigid face, set **Local Forward** and **Local Right**. For a skinned face, add **Character Head Axes**, assign the head bone and face renderers, then align the local forward and up axes. The component updates a renderer-level property block so two characters can share a material while looking in different directions. A per-material property block takes precedence. If a project uses per-slot overrides, supply the head axes in those blocks too.
+
+### Rendering and validation
+
+Opaque and cutout materials support an optional inverted-hull contour, shadow casting, depth and depth normals. Alpha, multiply and additive surfaces skip those passes. After changing `_Surface` or `_SortingOffset` in a script, call `Tsukuyomi.Rendering.CharacterNPR.CharacterSurface.Apply(material)` to synchronize the render queue and blend and depth states.
+
+In Forward or Forward+, test a sample with a directional light and a moving point light. Switch between cutout and alpha and check depth and shadow casting. To check the optional face binding, rotate one head and confirm that another renderer using the same material keeps its own face direction. The shader uses real-time lighting and ambient spherical harmonics. It has no dedicated object motion-vector or lightmap baking pass.
+
 ## CharacterStandard and EnvironmentCommon
 
 Both use the opaque material controls. RMOE stores roughness, metallic, occlusion and the emission mask in RGBA. The default property drawers retain the style controls. The inspector synchronizes the normal, clipping, emission and lighting switches and the opaque or cutout queue offset. Explicit queues outside those two ranges stay untouched. Alpha clip uses base texture alpha times tint alpha. Set the same cull mode for the surface and motion vectors. Existing outline settings still require the outline drawing path.

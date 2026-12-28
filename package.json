@@ -14,6 +14,11 @@
       "displayName": "LookDev",
       "description": "Subway look-development scene showcasing TsukuyomiRP rendering features.",
       "path": "Samples~/LookDev"
+    },
+    {
+      "displayName": "Character NPR Materials",
+      "description": "Nine texture-free starting materials for the CharacterNPR shader.",
+      "path": "Samples~/CharacterNPR"
     }
   ],
   "documentationUrl": "https://github.com/kx1125/TsukuyomiRP/blob/refs/tags/6.7/v0.3.0/README.md",

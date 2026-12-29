@@ -1,12 +1,12 @@
 # Changelog
 
-The `main` branch supports Unity 6.7 and later. Releases in this series use Git tags of the form `6.7/vX.Y.Z` and package versions of the form `X.Y.Z`. Earlier releases keep their original unprefixed tags.
+The `main` branch supports Unity 6.7 and later. The current release uses the Git tag `v0.4.0` and package version `0.4.0`. The Unity 6.7 releases through 0.3.0 keep their `6.7/` tag prefix.
 
 ## [Unreleased]
 
 ## [0.4.0] - 2026-12-29
 
-Install with `https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.4.0`.
+Install with `https://github.com/kx1125/TsukuyomiRP.git#v0.4.0`.
 
 ### Added
 
@@ -106,9 +106,9 @@ First Unity 6.7 release. Install with `https://github.com/kx1125/TsukuyomiRP.git
 
 Windows Editor on D3D12 and Forward+ passed 58 tests and 212 targeted shader compilation checks. One FSR4 test was skipped on the RTX 4090. See the [known issues](README.md#validation-and-known-issues) for limits on FSR3 switching, Neural Rendering performance and Player coverage.
 
-## Earlier releases with unprefixed tags
+## Earlier release series
 
-All entries below use the original unprefixed tags. For example, the July 2026 release used `v0.1.0`.
+To keep the November 2026 release of 0.4.0, use `https://github.com/kx1125/TsukuyomiRP.git#legacy/v0.4.0`. Other releases in this section keep their original tags, including `v0.4.1`.
 
 ### [0.4.1] - 2026-12-06
 

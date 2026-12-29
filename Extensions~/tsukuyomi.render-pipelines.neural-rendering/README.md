@@ -1,6 +1,6 @@
 # Tsukuyomi Neural Rendering
 
-This optional package adds a display-resolution **DLSS Neural Rendering** pass after native DLSS and post-processing. Extension `0.1.0-preview.1` requires Unity 6.7 or later, Windows D3D12 and TsukuyomiRP `0.1.0` or later from the `6.7/` tag series. The current core tag is `6.7/v0.4.0`.
+This optional package adds a display-resolution **DLSS Neural Rendering** pass after native DLSS and post-processing. Extension `0.1.0-preview.1` requires Unity 6.7 or later, Windows D3D12 and a Unity 6.7-compatible build of TsukuyomiRP `0.1.0` or later. The current core tag is `v0.4.0`.
 
 ## Install and verify
 

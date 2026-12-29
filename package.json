@@ -16,9 +16,9 @@
       "path": "Samples~/LookDev"
     }
   ],
-  "documentationUrl": "https://github.com/kx1125/TsukuyomiRP/blob/refs/tags/6.7/v0.4.0/README.md",
-  "changelogUrl": "https://github.com/kx1125/TsukuyomiRP/blob/refs/tags/6.7/v0.4.0/CHANGELOG.md",
-  "licensesUrl": "https://github.com/kx1125/TsukuyomiRP/blob/refs/tags/6.7/v0.4.0/LICENSE.md",
+  "documentationUrl": "https://github.com/kx1125/TsukuyomiRP/blob/refs/tags/v0.4.0/README.md",
+  "changelogUrl": "https://github.com/kx1125/TsukuyomiRP/blob/refs/tags/v0.4.0/CHANGELOG.md",
+  "licensesUrl": "https://github.com/kx1125/TsukuyomiRP/blob/refs/tags/v0.4.0/LICENSE.md",
   "license": "MIT",
   "repository": {
     "type": "git",

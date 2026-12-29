@@ -10,9 +10,9 @@ The `main` branch supports **Unity 6.7 and later** (minimum Editor version `6000
 
 | Release | Tested Editor | Tested packages | Test environment |
 | --- | --- | --- | --- |
-| [6.7/v0.4.0](CHANGELOG.md) | Unity 6000.7.0f1 | URP and Core 17.7.0 | Windows Editor, D3D12, Forward+, RTX 4090 |
+| [v0.4.0](CHANGELOG.md) | Unity 6000.7.0f1 | URP and Core 17.7.0 | Windows Editor, D3D12, Forward+, RTX 4090 |
 
-Use the full Git tag `6.7/v0.4.0`. The `6.7/` prefix identifies the release series. The unprefixed `v0.4.0` tag belongs to an older series.
+Use `v0.4.0` for Unity 6.7 and later. If your project depends on the November 2026 release of 0.4.0, pin `legacy/v0.4.0` to keep that version.
 
 Projects on earlier Unity versions should keep their compatible package tag. When upgrading to this series, recreate the upscaling settings. Unity does not migrate them automatically.
 
@@ -25,7 +25,7 @@ Projects on earlier Unity versions should keep their compatible package tag. Whe
 Install Git and Git LFS before opening Unity. In **Window > Package Management > Package Manager**, select **Install package from git URL** and paste the following URL.
 
 ```text
-https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.4.0
+https://github.com/kx1125/TsukuyomiRP.git#v0.4.0
 ```
 
 For a version-controlled project, merge this dependency into `Packages/manifest.json` and keep the other entries.
@@ -33,12 +33,12 @@ For a version-controlled project, merge this dependency into `Packages/manifest.
 ```json
 {
   "dependencies": {
-    "tsukuyomi.render-pipelines.universal": "https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.4.0"
+    "tsukuyomi.render-pipelines.universal": "https://github.com/kx1125/TsukuyomiRP.git#v0.4.0"
   }
 }
 ```
 
-For a local installation, check out `6.7/v0.4.0`, run `git lfs pull` and install the root `package.json` from disk.
+For a local installation, check out `v0.4.0`, run `git lfs pull` and install the root `package.json` from disk.
 
 ## Set up a renderer
 

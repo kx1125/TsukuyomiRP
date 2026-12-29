@@ -1,6 +1,6 @@
 # Volume Light and Planar Reflection
 
-These instructions apply to the Unity 6.7 development branch. Use the Tsukuyomi Renderer Feature on a URP Renderer and assign a pipeline profile. Save and apply the profile after adding or enabling nodes.
+On Unity 6.7 or later, add the Tsukuyomi Renderer Feature to a URP Renderer and assign a pipeline profile. Save and apply the profile after adding or enabling nodes.
 
 ## Volume Light
 

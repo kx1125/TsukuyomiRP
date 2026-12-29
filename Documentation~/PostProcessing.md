@@ -1,4 +1,4 @@
-# Post-processing in the Unity 6.7 package
+# Post-processing in Unity 6.7 and later
 
 Add Bloom, Diffusion and Tonemapping to **BeforePostProcess** in the Tsukuyomi Profile. Each type is a singleton. Turn on post-processing for the camera. Preview cameras skip these effects. Within a camera stack each invocation has its own settings.
 

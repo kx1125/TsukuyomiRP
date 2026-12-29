@@ -1,12 +1,14 @@
-# Unity 6.7 原生超分开发说明
+# 原生超分开发说明
 
-本指南对应 Unity 6.7 系列的主包版本 `0.4.0`。在 Unity Package Manager 中通过以下 Git URL 安装。请保留完整的 `6.7/` 前缀，单独的 `v0.1.0` 指向旧版。
+`main` 分支支持 Unity 6.7 及以上版本。本指南以主包 `0.4.0` 为例。在 Unity Package Manager 中使用以下 Git URL 安装。请保留标签中的 `6.7/` 前缀，单独的 `v0.4.0` 指向旧系列。
 
 ```text
 https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.4.0
 ```
 
-本分支面向 Unity 6000.7.0f1 和 URP/Core 17.7。主包不引用 Neural Rendering 和 UnityRHI 程序集。旧项目应继续使用原分支，新项目重新创建 URP 资产和超分选项。主包已忽略旧宏 `ENABLE_UPSCALER_FRAMEWORK`，请从 Player Settings 中移除它。仅安装主包时，Profile 中不要保留旧的 `NeuralRenderingPass`，否则缺失的类型会阻止整个 Profile 生效。
+验证环境为 Unity 6000.7.0f1、URP 和 Core RP 17.7.0。使用更高版本的编辑器时，请选用与其匹配的 URP 和 Core RP。仍使用 Unity 6.7 之前版本的项目应保留兼容的包标签。迁移到当前系列时，请重新创建 URP 资产和超分选项。
+
+主包不引用 Neural Rendering 和 UnityRHI 程序集。主包已忽略旧宏 `ENABLE_UPSCALER_FRAMEWORK`，请从 Player Settings 中移除它。仅安装主包时，Profile 中不要保留旧的 `NeuralRenderingPass`，否则缺失的类型会阻止整个 Profile 生效。
 
 ## 项目设置
 

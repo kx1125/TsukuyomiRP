@@ -1,10 +1,10 @@
 # Tsukuyomi Neural Rendering
 
-This optional package adds a display-resolution **DLSS Neural Rendering** pass after native DLSS and post-processing. The extension stays at `0.1.0-preview.1` and requires TsukuyomiRP `0.1.0` or later from the `6.7` series. The current core tag is `6.7/v0.4.0`.
+This optional package adds a display-resolution **DLSS Neural Rendering** pass after native DLSS and post-processing. Extension `0.1.0-preview.1` requires Unity 6.7 or later, Windows D3D12 and TsukuyomiRP `0.1.0` or later from the `6.7/` tag series. The current core tag is `6.7/v0.4.0`.
 
 ## Install and verify
 
-1. Install the [Unity 6.7 core package](../../README.md#install) and `com.unity.modules.nvidia` version `1.0.0`. Restart Unity and verify that native DLSS 4 runs on the target camera.
+1. Install the [TsukuyomiRP core package](../../README.md#install) and `com.unity.modules.nvidia` version `1.0.0`. Restart Unity and verify that native DLSS 4 runs on the target camera.
 2. In a Git LFS checkout of the same tag, install this directory's `package.json` from disk as a separate package. Use Windows, D3D12 and an SDR camera with a single view.
 3. Import the extension's **Neural Rendering** sample profile or add its **DLSS Neural Rendering** node to the **AfterPostProcess** stage. The Volume defaults to off. Enable it only on supported devices.
 4. Inspect `NeuralRenderingRuntime.DeviceReason()`, `Reason` and `Submissions`. Confirm NGX evaluation and image output separately. A submission only indicates command recording.

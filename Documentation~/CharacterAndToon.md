@@ -1,6 +1,6 @@
 # Character and toon materials
 
-Use the Unity 6.7 development package with URP Forward or Forward+. Shader names, material property names and texture packing remain stable. No material conversion or global keyword is required.
+On Unity 6.7 or later, use URP Forward or Forward+. Shader names, material property names and texture packing remain stable. No material conversion or global keyword is required.
 
 ## CharacterStandard and EnvironmentCommon
 

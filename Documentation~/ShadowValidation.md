@@ -1,6 +1,6 @@
-# Unity 6.7 阴影配置与验证
+# 阴影配置与验证
 
-适用 Unity 6000.7.0f1 与 URP 17.7，Windows D3D12、Forward+。场景、Test Framework 用例和采样结果保存在独立 PackageDev 工程，包本身无需导入验证资产。
+本指南适用于 Unity 6.7 及以上版本。验证环境为 Unity 6000.7.0f1、URP 17.7.0、Windows D3D12 和 Forward+。场景、Test Framework 用例和采样结果保存在独立的 PackageDev 工程中，包本身无需导入验证资产。
 
 ## 使用步骤
 

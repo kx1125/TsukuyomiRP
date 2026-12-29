@@ -3,8 +3,8 @@
   "version": "0.1.0-preview.1",
   "displayName": "Tsukuyomi RP Neural Rendering",
   "unity": "6000.7",
-  "description": "Optional Windows D3D12 display-resolution Neural Rendering node for Tsukuyomi RP.",
-  "documentationUrl": "https://github.com/kx1125/TsukuyomiRP/blob/refs/tags/6.7/v0.1.0/Extensions~/tsukuyomi.render-pipelines.neural-rendering/README.md",
+  "description": "Optional display-resolution Neural Rendering node for TsukuyomiRP on Windows D3D12 in Unity 6.7 and later.",
+  "documentationUrl": "https://github.com/kx1125/TsukuyomiRP/blob/refs/tags/6.7/v0.4.0/Extensions~/tsukuyomi.render-pipelines.neural-rendering/README.md",
   "samples": [
     {
       "displayName": "Neural Rendering",

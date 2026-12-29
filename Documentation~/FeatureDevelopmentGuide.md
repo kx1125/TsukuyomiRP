@@ -1,6 +1,8 @@
 # Tsukuyomi Profile Pass 开发指南
 
-适用于 `6.7` 分支，首个标签为 `6.7/v0.1.0`，要求 Unity 6000.7 和 URP/Core 17.7。旧超分宏保持关闭。相机状态、曝光和遮罩的使用方式见[原生超分开发说明](NativeUpscaling.md)。
+`main` 分支支持 Unity 6.7 及以上版本。请使用与编辑器匹配的 URP 和 Core RP，具体验证环境见[版本兼容性说明](../README.md#compatibility)。
+
+请保持旧超分宏关闭。相机状态、曝光和遮罩的使用方式见[原生超分开发说明](NativeUpscaling.md)。
 
 第一人称视图、RenderObject 自定义剔除和 Shuriken 贴花设置见[第一人称视图与粒子贴花](FirstPersonAndDecals.md)。
 

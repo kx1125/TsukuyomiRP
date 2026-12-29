@@ -1,6 +1,6 @@
 # Changelog
 
-The Unity 6.7 series uses tags of the form `6.7/vX.Y.Z`. The package version contains only `X.Y.Z`. The earlier releases on `main` keep their original tags.
+The `main` branch supports Unity 6.7 and later. Releases in this series use Git tags of the form `6.7/vX.Y.Z` and package versions of the form `X.Y.Z`. Earlier releases keep their original unprefixed tags.
 
 ## [Unreleased]
 
@@ -106,7 +106,7 @@ First Unity 6.7 release. Install with `https://github.com/kx1125/TsukuyomiRP.git
 
 Windows Editor on D3D12 and Forward+ passed 58 tests and 212 targeted shader compilation checks. One FSR4 test was skipped on the RTX 4090. See the [known issues](README.md#validation-and-known-issues) for limits on FSR3 switching, Neural Rendering performance and Player coverage.
 
-## Earlier releases on main
+## Earlier releases with unprefixed tags
 
 All entries below use the original unprefixed tags. For example, the July 2026 release used `v0.1.0`.
 

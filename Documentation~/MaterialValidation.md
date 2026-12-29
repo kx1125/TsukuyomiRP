@@ -1,4 +1,6 @@
-# Unity 6.7 材质配置与验证
+# 材质配置与验证
+
+本指南适用于 Unity 6.7 及以上版本。各项验证记录中的版本号对应当时的测试环境。
 
 ## 材质 Shader 目录与命名
 
@@ -125,7 +127,7 @@ PackageDev 的 `Artifacts/Phase4/Materials/20261219-0220/` 保存联合验证、
 
 ## 历史环境
 
-2026-12-18 在 `6.7` 的 `f93782a` 采集。环境为 Unity 6000.7.0f1、URP 17.7.0、Windows Editor、Forward+、D3D12、线性空间、RTX 4090。以下两节记录对应提交的行为，当前版本请参考[集成后的配置](#materials43)。
+2026-12-18 在提交 [`f93782a`](https://github.com/kx1125/TsukuyomiRP/commit/f93782a21892b209cd4828fa8e7690570c1d7289) 上采集。环境为 Unity 6000.7.0f1、URP 17.7.0、Windows Editor、Forward+、D3D12、线性空间、RTX 4090。以下两节记录对应提交的行为，当前版本请参考[集成后的配置](#materials43)。
 
 ## 4.3A 基线复现条件与限制
 
@@ -135,7 +137,7 @@ PackageDev 的 `Artifacts/Phase4/Materials/20261219-0220/` 保存联合验证、
 | Lit/SpecularPBR | 同样的滑杆和纹理值，使用 PBR Mask，独立 AO 与自发光图置白。依次选择 Common、Skin | 高光强度取 R，粗糙度为 0.5G + 0.5，金属度为 0.5B。A 进入 Skin 遮罩。Skin 的 SSS 节点会引入深度法线预通道和模糊，需计入整条路径 |
 | 两档 OpenPBR | Coat 权重 1，基础法线留空，只挂带条纹的 Coat Normal。再加入与条纹垂直的基础法线 | 仅涂层贴图未打开 `_NORMALMAP`，涂层法线 XY 读回为 0，画面与无图一致。存在基础法线时涂层贴图起效 |
 | Lit/Glass | 开启 Opaque Texture 和 Depth Texture。关闭折射和环境反射，分别打开高光或 MatCap | 片元 RGB 有贡献，但输出 Alpha 为 0，混合后只见背景。开启折射走覆盖式合成，后绘的玻璃可能覆盖先绘的透明物 |
-| Lit/Water | 分别切换顶点波、实例化和焦散。检查 [WaterForwardPass](../Shaders/Materials/Transparent/Passes/WaterForwardPass.hlsl#L69) | 开启顶点波时顶点阶段找不到 `TsukuyomiAccumulateGerstnerWave`。该组合无法提供有效波形或计时。基线使用顶点波关闭的路径 |
+| Lit/Water | 分别切换顶点波、实例化和焦散。检查 [WaterForwardPass](https://github.com/kx1125/TsukuyomiRP/blob/f93782a21892b209cd4828fa8e7690570c1d7289/Shaders/Lit/Passes/WaterForwardPass.hlsl#L69-L70) | 开启顶点波时顶点阶段找不到 `TsukuyomiAccumulateGerstnerWave`。该组合无法提供有效波形或计时。基线使用顶点波关闭的路径 |
 | Lit/Water 岸线 | 保持波相、水深、岸线和眼位不变，45° 俯视，绕视线旋转 180°，对齐图像再比较 | 有场景法线时泡沫宽度由 25 变为 76 像素。无生产者时两次均为 76 像素。原实现混用了视空间与世界空间的法线 |
 | Lit/Water 控件 | 改 `_Alpha`、`_ShadowCol`、`_QueueOffset`，用实际投影做对照 | 当时的样本透明度与阴影染色不改变 RGB，仅改偏移属性后实际队列仍为 3000 |
 

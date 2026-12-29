@@ -1,14 +1,20 @@
 ![TsukuyomiRP](Documentation~/Images/b4b1b4a4-47fb-49ec-9658-2636c1ba4e48.png)
 
-# TsukuyomiRP for Unity 6.7
+# TsukuyomiRP for Unity 6.7+
 
 TsukuyomiRP adds profile-driven RenderGraph passes, stylized lighting, shadows and native upscaling controls to Unity's Universal Render Pipeline.
 
-| Release | Editor | Render pipeline | Tested configuration |
+## Compatibility
+
+The `main` branch supports **Unity 6.7 and later** (minimum Editor version `6000.7.0f1`). Use the URP and Core RP versions that match your Editor.
+
+| Release | Tested Editor | Tested packages | Test environment |
 | --- | --- | --- | --- |
 | [6.7/v0.4.0](CHANGELOG.md) | Unity 6000.7.0f1 | URP and Core 17.7.0 | Windows Editor, D3D12, Forward+, RTX 4090 |
 
-The Unity 6.7 release line starts a separate version series at package version `0.1.0`. Use the full Git tag `6.7/v0.4.0`. The unprefixed `v0.1.0` belongs to the older series. Existing projects should keep their matching release. The Unity 6.7 API requires new upscaling settings and provides no automatic migration of older assets.
+Use the full Git tag `6.7/v0.4.0`. The `6.7/` prefix identifies the release series. The unprefixed `v0.4.0` tag belongs to an older series.
+
+Projects on earlier Unity versions should keep their compatible package tag. When upgrading to this series, recreate the upscaling settings. Unity does not migrate them automatically.
 
 **New in 0.4.0.** The [material shader guide](Documentation~/MaterialValidation.md) covers the new file layout, shared lighting code and keyword groups. Existing materials keep their shader names and asset GUIDs. CharacterNPR adds URP lighting and outlines. The [sky and time of day](#sky-and-time-of-day) features introduced in 0.3.0 remain optional.
 

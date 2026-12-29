@@ -4,7 +4,7 @@
   "version": "0.4.0",
   "unity": "6000.7",
   "unityRelease": "0f1",
-  "description": "Profile-driven RenderGraph features, native upscaling and stylized lighting for Unity 6.7 and URP 17.7.",
+  "description": "Profile-driven RenderGraph features, native upscaling and stylized lighting for the Universal Render Pipeline in Unity 6.7 and later.",
   "dependencies": {
     "com.unity.render-pipelines.universal": "17.7.0",
     "com.unity.mathematics": "1.3.2"

@@ -1,6 +1,6 @@
 # 第一人称视图与粒子贴花
 
-适用于 Unity 6000.7、URP / Core 17.7。开发自定义节点见[开发指南](FeatureDevelopmentGuide.md)。
+本指南适用于 Unity 6.7 及以上版本。示例使用 URP 和 Core RP 17.7.0。开发自定义节点见[开发指南](FeatureDevelopmentGuide.md)。
 
 ## First Person View
 

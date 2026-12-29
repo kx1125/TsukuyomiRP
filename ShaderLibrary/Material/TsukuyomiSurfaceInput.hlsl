@@ -32,6 +32,14 @@ half TsukuyomiAlpha(half baseAlpha, half4 color, half cutoff)
     return AlphaDiscard(alpha, cutoff);
 }
 
+// Use the same handedness and precision in Forward and DepthNormals.
+half3x3 TsukuyomiTangentToWorld(half3 normalWS, half4 tangentWS)
+{
+    float tangentSign = tangentWS.w;
+    float3 bitangent = tangentSign * cross(normalWS, tangentWS.xyz);
+    return half3x3(tangentWS.xyz, bitangent, normalWS);
+}
+
 // The base normal and OpenPBR coat use distinct texture bindings and scales.
 half3 TsukuyomiSampleNormal(float2 uv, TEXTURE2D_PARAM(map, mapSampler), half scale)
 {

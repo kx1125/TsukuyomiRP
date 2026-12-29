@@ -1,7 +1,7 @@
 {
   "name": "tsukuyomi.render-pipelines.universal",
   "displayName": "TsukuyomiRP",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "unity": "6000.7",
   "unityRelease": "0f1",
   "description": "Profile-driven RenderGraph features, native upscaling and stylized lighting for Unity 6.7 and URP 17.7.",
@@ -16,9 +16,9 @@
       "path": "Samples~/LookDev"
     }
   ],
-  "documentationUrl": "https://github.com/kx1125/TsukuyomiRP/blob/refs/tags/6.7/v0.3.0/README.md",
-  "changelogUrl": "https://github.com/kx1125/TsukuyomiRP/blob/refs/tags/6.7/v0.3.0/CHANGELOG.md",
-  "licensesUrl": "https://github.com/kx1125/TsukuyomiRP/blob/refs/tags/6.7/v0.3.0/LICENSE.md",
+  "documentationUrl": "https://github.com/kx1125/TsukuyomiRP/blob/refs/tags/6.7/v0.4.0/README.md",
+  "changelogUrl": "https://github.com/kx1125/TsukuyomiRP/blob/refs/tags/6.7/v0.4.0/CHANGELOG.md",
+  "licensesUrl": "https://github.com/kx1125/TsukuyomiRP/blob/refs/tags/6.7/v0.4.0/LICENSE.md",
   "license": "MIT",
   "repository": {
     "type": "git",

@@ -4,6 +4,7 @@
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/CommonMaterial.hlsl"
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/CommonLighting.hlsl"
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/BRDF.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/AmbientOcclusion.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Debug/Debugging3D.hlsl"
 
@@ -165,18 +166,49 @@ AmbientOcclusionFactor TsukuyomiGetScreenSpaceAmbientOcclusion(float2 normalized
     return aoFactor;
 }
 
+AmbientOcclusionFactor TsukuyomiCreateAmbientOcclusionFactor(float2 screenUV, half materialAO, out half screenVisibility)
+{
+    AmbientOcclusionFactor aoFactor = TsukuyomiGetScreenSpaceAmbientOcclusion(screenUV);
+    screenVisibility = aoFactor.indirectAmbientOcclusion;
+    aoFactor.indirectAmbientOcclusion = min(aoFactor.indirectAmbientOcclusion, materialAO);
+    return aoFactor;
+}
+
 AmbientOcclusionFactor TsukuyomiCreateAmbientOcclusionFactor(InputData inputData, SurfaceData surfaceData, out half screenVisibility)
 {
-    AmbientOcclusionFactor aoFactor = TsukuyomiGetScreenSpaceAmbientOcclusion(inputData.normalizedScreenSpaceUV);
-    screenVisibility = aoFactor.indirectAmbientOcclusion;
-    aoFactor.indirectAmbientOcclusion = min(aoFactor.indirectAmbientOcclusion, surfaceData.occlusion);
-    return aoFactor;
+    return TsukuyomiCreateAmbientOcclusionFactor(inputData.normalizedScreenSpaceUV, surfaceData.occlusion, screenVisibility);
 }
 
 AmbientOcclusionFactor TsukuyomiCreateAmbientOcclusionFactor(InputData inputData, SurfaceData surfaceData)
 {
     half screenVisibility;
     return TsukuyomiCreateAmbientOcclusionFactor(inputData, surfaceData, screenVisibility);
+}
+
+#ifndef TSUKUYOMI_EVALUATE_AO_MULTI_BOUNCE
+    #define TSUKUYOMI_EVALUATE_AO_MULTI_BOUNCE 1
+#endif
+
+// Lit, Glass and Toon combine material AO with the screen sample. OpenPBR
+// feeds its own F0 and material occlusion into the lower-level routines.
+TsukuyomiBRDFOcclusionFactor TsukuyomiEvaluateBRDFOcclusion(InputData inputData, BRDFData brdfData,
+    half metallic, half occlusion)
+{
+    half screenVisibility;
+    AmbientOcclusionFactor aoFactor = TsukuyomiCreateAmbientOcclusionFactor(
+        inputData.normalizedScreenSpaceUV, occlusion, screenVisibility);
+#if TSUKUYOMI_EVALUATE_AO_MULTI_BOUNCE
+    #ifdef _SPECULAR_SETUP
+        half3 brdfDiffuse = brdfData.albedo;
+    #else
+        half3 brdfDiffuse = ComputeDiffuseColor(brdfData.albedo, metallic);
+    #endif
+    float NdotV = max(saturate(dot(inputData.normalWS, inputData.viewDirectionWS)), 0.00001);
+    return TsukuyomiCreateBRDFOcclusionFactorMultiBounce(aoFactor, NdotV, brdfData.perceptualRoughness,
+        occlusion, brdfDiffuse, occlusion, brdfData.specular, screenVisibility);
+#else
+    return TsukuyomiCreateBRDFOcclusionFactor(aoFactor, screenVisibility, occlusion);
+#endif
 }
 
 #endif

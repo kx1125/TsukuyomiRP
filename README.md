@@ -6,11 +6,11 @@ TsukuyomiRP adds profile-driven RenderGraph passes, stylized lighting, shadows a
 
 | Release | Editor | Render pipeline | Tested configuration |
 | --- | --- | --- | --- |
-| [6.7/v0.3.0](CHANGELOG.md) | Unity 6000.7.0f1 | URP and Core 17.7.0 | Windows Editor, D3D12, Forward+, RTX 4090 |
+| [6.7/v0.4.0](CHANGELOG.md) | Unity 6000.7.0f1 | URP and Core 17.7.0 | Windows Editor, D3D12, Forward+, RTX 4090 |
 
-The Unity 6.7 release line starts a separate version series at package version `0.1.0`. Use the full Git tag `6.7/v0.3.0`. The unprefixed `v0.1.0` belongs to the older series. Existing projects should keep their matching release. The Unity 6.7 API requires new upscaling settings and provides no automatic migration of older assets.
+The Unity 6.7 release line starts a separate version series at package version `0.1.0`. Use the full Git tag `6.7/v0.4.0`. The unprefixed `v0.1.0` belongs to the older series. Existing projects should keep their matching release. The Unity 6.7 API requires new upscaling settings and provides no automatic migration of older assets.
 
-**New in 0.3.0.** [Sky and time of day](#sky-and-time-of-day) adds a scene clock, atmospheric scattering, volumetric clouds and Froxel fog. These are opt-in features. Existing profiles can keep their current sky and fog settings.
+**New in 0.4.0.** The [material shader guide](Documentation~/MaterialValidation.md) covers the new file layout, shared lighting code and keyword groups. Existing materials keep their shader names and asset GUIDs. CharacterNPR adds URP lighting and outlines. The [sky and time of day](#sky-and-time-of-day) features introduced in 0.3.0 remain optional.
 
 **Rendering guides.** The [native rendering guide](Documentation~/NativeRendering.md) covers SSR, native SSAO and GTAO, Fixed Exposure, AgX and Bloom. The [shadow guide](Documentation~/ShadowValidation.md) covers per-object atlas settings, native shadow ownership, PCSS gradients and contact filtering. The [lighting and reflection guide](Documentation~/LightingAndReflections.md) covers fog lights, loaded APV data, automatic planar receivers, transparent water and mirror lighting limits. The [character and toon guide](Documentation~/CharacterAndToon.md) covers face anchors, hair textures, skin diffusion and environment light bands. See [first-person views and particle decals](Documentation~/FirstPersonAndDecals.md) for custom culling, depth, FSR3 masks and Shuriken setup.
 
@@ -19,7 +19,7 @@ The Unity 6.7 release line starts a separate version series at package version `
 Install Git and Git LFS before opening Unity. In **Window > Package Management > Package Manager**, select **Install package from git URL** and paste the following URL.
 
 ```text
-https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.3.0
+https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.4.0
 ```
 
 For a version-controlled project, merge this dependency into `Packages/manifest.json` and keep the other entries.
@@ -27,12 +27,12 @@ For a version-controlled project, merge this dependency into `Packages/manifest.
 ```json
 {
   "dependencies": {
-    "tsukuyomi.render-pipelines.universal": "https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.3.0"
+    "tsukuyomi.render-pipelines.universal": "https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.4.0"
   }
 }
 ```
 
-For a local installation, check out `6.7/v0.3.0`, run `git lfs pull` and install the root `package.json` from disk.
+For a local installation, check out `6.7/v0.4.0`, run `git lfs pull` and install the root `package.json` from disk.
 
 ## Set up a renderer
 

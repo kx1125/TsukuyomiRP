@@ -12,13 +12,11 @@ namespace Tsukuyomi.Rendering.Editor.ShaderGUI
         private static bool lightingFoldout = true;
         private static bool advancedFoldout;
 
-        private MaterialEditor materialEditor;
-        private MaterialProperty[] properties;
+        private MaterialInspector ui;
 
         public override void OnGUI(MaterialEditor editor, MaterialProperty[] materialProperties)
         {
-            materialEditor = editor;
-            properties = materialProperties;
+            ui = new MaterialInspector(editor, materialProperties);
 
             EditorGUI.BeginChangeCheck();
             DrawTransmission();
@@ -28,13 +26,7 @@ namespace Tsukuyomi.Rendering.Editor.ShaderGUI
             DrawAdvanced();
 
             if (EditorGUI.EndChangeCheck())
-            {
-                foreach (Object target in materialEditor.targets)
-                {
-                    if (target is Material material)
-                        ValidateMaterial(material);
-                }
-            }
+                MaterialInspector.ValidateTargets(editor, this);
         }
 
         private void DrawTransmission()
@@ -42,25 +34,11 @@ namespace Tsukuyomi.Rendering.Editor.ShaderGUI
             transmissionFoldout = EditorGUILayout.BeginFoldoutHeaderGroup(transmissionFoldout, "Glass Surface");
             if (transmissionFoldout)
             {
-                MaterialProperty baseMap = Find("_BaseMap");
-                MaterialProperty baseColor = Find("_BaseColor");
-                if (baseMap != null)
-                {
-                    materialEditor.TexturePropertySingleLine(new GUIContent("Transmission"), baseMap, baseColor);
-                    materialEditor.TextureScaleOffsetProperty(baseMap);
-                }
+                ui.BaseMap("Transmission");
 
-                DrawProperty("_Roughness", "Roughness");
+                ui.Property("_Roughness", "Roughness");
 
-                MaterialProperty normalMap = Find("_BumpMap");
-                MaterialProperty normalScale = Find("_BumpScale");
-                if (normalMap != null)
-                {
-                    materialEditor.TexturePropertySingleLine(
-                        new GUIContent("Normal Map"),
-                        normalMap,
-                        normalMap.textureValue != null ? normalScale : null);
-                }
+                ui.NormalMap();
             }
             EditorGUILayout.EndFoldoutHeaderGroup();
         }
@@ -70,21 +48,21 @@ namespace Tsukuyomi.Rendering.Editor.ShaderGUI
             refractionFoldout = EditorGUILayout.BeginFoldoutHeaderGroup(refractionFoldout, "Refraction");
             if (refractionFoldout)
             {
-                MaterialProperty refraction = Find("_RefractionEnabled");
+                MaterialProperty refraction = ui.Find("_RefractionEnabled");
                 if (refraction != null)
-                    materialEditor.ShaderProperty(refraction, "Enable Refraction");
+                    ui.Editor.ShaderProperty(refraction, "Enable Refraction");
 
                 bool disableRefractionSettings = refraction != null
                     && !refraction.hasMixedValue
                     && refraction.floatValue < 0.5f;
                 using (new EditorGUI.DisabledScope(refraction != null && !refraction.hasMixedValue && !disableRefractionSettings))
-                    DrawProperty("_PreserveHighlights", "Independent Highlights");
+                    ui.Property("_PreserveHighlights", "Independent Highlights");
                 using (new EditorGUI.DisabledScope(disableRefractionSettings))
                 {
-                    DrawProperty("_NoRefractionDepth", "No Depth Texture");
-                    DrawProperty("_IndexOfRefraction", "Index Of Refraction");
-                    DrawProperty("_Thickness", "Sphere Thickness (World Units)");
-                    DrawProperty("_Absorption", "Absorption");
+                    ui.Property("_NoRefractionDepth", "No Depth Texture");
+                    ui.Property("_IndexOfRefraction", "Index Of Refraction");
+                    ui.Property("_Thickness", "Sphere Thickness (World Units)");
+                    ui.Property("_Absorption", "Absorption");
                 }
             }
             EditorGUILayout.EndFoldoutHeaderGroup();
@@ -95,10 +73,10 @@ namespace Tsukuyomi.Rendering.Editor.ShaderGUI
             matCapFoldout = EditorGUILayout.BeginFoldoutHeaderGroup(matCapFoldout, "MatCap");
             if (matCapFoldout)
             {
-                MaterialProperty matCap = Find("_MatCapMap");
-                MaterialProperty intensity = Find("_MatCapIntensity");
+                MaterialProperty matCap = ui.Find("_MatCapMap");
+                MaterialProperty intensity = ui.Find("_MatCapIntensity");
                 if (matCap != null)
-                    materialEditor.TexturePropertySingleLine(new GUIContent("MatCap"), matCap, intensity);
+                    ui.Editor.TexturePropertySingleLine(new GUIContent("MatCap"), matCap, intensity);
             }
             EditorGUILayout.EndFoldoutHeaderGroup();
         }
@@ -108,11 +86,11 @@ namespace Tsukuyomi.Rendering.Editor.ShaderGUI
             lightingFoldout = EditorGUILayout.BeginFoldoutHeaderGroup(lightingFoldout, "Tsukuyomi Lighting");
             if (lightingFoldout)
             {
-                DrawProperty("_MicroShadowOpacity", "Micro Shadow Opacity");
-                DrawProperty("_IndirectSpecularIntensity", "Environment Reflection Intensity");
-                DrawProperty("_EnvironmentReflectionRange", "Environment Reflection Range");
-                DrawProperty("_EnvironmentReflectionSharpness", "Environment Reflection Sharpness");
-                DrawProperty("_HorizonOcclusionPower", "Horizon Occlusion Power");
+                ui.Property("_MicroShadowOpacity", "Micro Shadow Opacity");
+                ui.Property("_IndirectSpecularIntensity", "Environment Reflection Intensity");
+                ui.Property("_EnvironmentReflectionRange", "Environment Reflection Range");
+                ui.Property("_EnvironmentReflectionSharpness", "Environment Reflection Sharpness");
+                ui.Property("_HorizonOcclusionPower", "Horizon Occlusion Power");
             }
             EditorGUILayout.EndFoldoutHeaderGroup();
         }
@@ -122,67 +100,28 @@ namespace Tsukuyomi.Rendering.Editor.ShaderGUI
             advancedFoldout = EditorGUILayout.BeginFoldoutHeaderGroup(advancedFoldout, "Advanced Options");
             if (advancedFoldout)
             {
-                DrawProperty("_SpecularHighlights", "Specular Highlights");
-                DrawProperty("_EnvironmentReflections", "Environment Reflections");
-                DrawProperty("_ReceiveShadows", "Receive Shadows");
-                DrawPopup("Render Face", "_Cull", new[] { "Both", "Front", "Back" });
-                DrawProperty("_QueueOffset", "Sorting Priority");
-                DrawProperty("_Fsr3ReactiveScale", "FSR3 Reactive Scale");
-                DrawProperty("_Fsr3CompositionScale", "FSR3 Composition Scale");
-                materialEditor.EnableInstancingField();
-                materialEditor.DoubleSidedGIField();
-                materialEditor.RenderQueueField();
+                ui.Property("_SpecularHighlights", "Specular Highlights");
+                ui.Property("_EnvironmentReflections", "Environment Reflections");
+                ui.Property("_ReceiveShadows", "Receive Shadows");
+                ui.Popup("Render Face", "_Cull", new[] { "Both", "Front", "Back" });
+                ui.Property("_QueueOffset", "Sorting Priority");
+                ui.Property("_Fsr3ReactiveScale", "FSR3 Reactive Scale");
+                ui.Property("_Fsr3CompositionScale", "FSR3 Composition Scale");
+                ui.AdvancedFields();
             }
             EditorGUILayout.EndFoldoutHeaderGroup();
-        }
-
-        private void DrawPopup(string label, string propertyName, string[] options)
-        {
-            MaterialProperty property = Find(propertyName);
-            if (property == null)
-                return;
-
-            EditorGUI.showMixedValue = property.hasMixedValue;
-            EditorGUI.BeginChangeCheck();
-            int value = EditorGUILayout.Popup(label, Mathf.RoundToInt(property.floatValue), options);
-            if (EditorGUI.EndChangeCheck())
-            {
-                materialEditor.RegisterPropertyChangeUndo(label);
-                property.floatValue = value;
-            }
-            EditorGUI.showMixedValue = false;
-        }
-
-        private void DrawProperty(string propertyName, string label)
-        {
-            MaterialProperty property = Find(propertyName);
-            if (property != null)
-                materialEditor.ShaderProperty(property, label);
-        }
-
-        private MaterialProperty Find(string name)
-        {
-            foreach (MaterialProperty property in properties)
-            {
-                if (property.name == name)
-                    return property;
-            }
-            return null;
         }
 
         public override void ValidateMaterial(Material material)
         {
             bool refractionEnabled = material.GetFloat("_RefractionEnabled") > 0.5f;
-            SetKeyword(material, "_NORMALMAP", material.GetTexture("_BumpMap") != null);
+            LitMaterialState.SetLightingKeywords(material);
             bool highlights = !refractionEnabled && material.GetFloat("_PreserveHighlights") > 0.5f;
-            SetKeyword(material, "_REFRACTION_OFF", !refractionEnabled);
-            SetKeyword(material, "_GLASS_NO_DEPTH", refractionEnabled && material.GetFloat("_NoRefractionDepth") > 0.5f);
-            SetKeyword(material, "_GLASS_PRESERVE_HIGHLIGHTS", highlights);
-            SetKeyword(material, "_MATCAP_ON",
+            CoreUtils.SetKeyword(material, "_REFRACTION_OFF", !refractionEnabled);
+            CoreUtils.SetKeyword(material, "_GLASS_NO_DEPTH", refractionEnabled && material.GetFloat("_NoRefractionDepth") > 0.5f);
+            CoreUtils.SetKeyword(material, "_GLASS_PRESERVE_HIGHLIGHTS", highlights);
+            CoreUtils.SetKeyword(material, "_MATCAP_ON",
                 material.GetTexture("_MatCapMap") != null && material.GetFloat("_MatCapIntensity") > 0.0f);
-            SetKeyword(material, "_SPECULARHIGHLIGHTS_OFF", material.GetFloat("_SpecularHighlights") == 0.0f);
-            SetKeyword(material, "_ENVIRONMENTREFLECTIONS_OFF", material.GetFloat("_EnvironmentReflections") == 0.0f);
-            SetKeyword(material, "_RECEIVE_SHADOWS_OFF", material.GetFloat("_ReceiveShadows") == 0.0f);
 
             material.SetOverrideTag("RenderType", "Transparent");
             material.SetFloat("_SrcBlend", refractionEnabled || highlights ? (float)BlendMode.One : (float)BlendMode.SrcAlpha);
@@ -190,24 +129,13 @@ namespace Tsukuyomi.Rendering.Editor.ShaderGUI
             material.SetFloat("_ZWrite", 0.0f);
             material.renderQueue = (int)RenderQueue.Transparent + Mathf.Clamp((int)material.GetFloat("_QueueOffset"), -50, 50);
 
-            material.SetTexture("_MainTex", material.GetTexture("_BaseMap"));
-            material.SetTextureScale("_MainTex", material.GetTextureScale("_BaseMap"));
-            material.SetTextureOffset("_MainTex", material.GetTextureOffset("_BaseMap"));
-            material.SetColor("_Color", material.GetColor("_BaseColor"));
+            LitMaterialState.SyncLegacyProperties(material);
         }
 
         public override void AssignNewShaderToMaterial(Material material, Shader oldShader, Shader newShader)
         {
             base.AssignNewShaderToMaterial(material, oldShader, newShader);
             ValidateMaterial(material);
-        }
-
-        private static void SetKeyword(Material material, string keyword, bool enabled)
-        {
-            if (enabled)
-                material.EnableKeyword(keyword);
-            else
-                material.DisableKeyword(keyword);
         }
     }
 }

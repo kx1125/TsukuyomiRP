@@ -1,6 +1,8 @@
 #ifndef TSUKUYOMI_OPENPBR_URP_INCLUDED
 #define TSUKUYOMI_OPENPBR_URP_INCLUDED
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiDiffuseMrt.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiLightLoop.hlsl"
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiEvaluateMaterial.hlsl"
 #include "TsukuyomiOpenPBR.hlsl"
 
@@ -129,6 +131,9 @@ float3 TsuOPBRURPLight(TsukuyomiOpenPBRPrepared p, Light light,
     float NoL = saturate(dot(p.geometry.normalWS, light.direction));
     float attenuation = light.distanceAttenuation * light.shadowAttenuation;
     attenuation *= ComputeMicroShadowing(options.occlusion, NoL, options.microShadowOpacity);
+#if TSUKUYOMI_CAPTURE_DIFFUSE
+    tsukuyomiDirectDiffuse += f.diffuse * ao.directAmbientOcclusion * light.color * (TSU_OPBR_PI * NoL * attenuation);
+#endif
     // URP punctual lights use the historical no-PI diffuse convention. The
     // physical core stays normalized; this is the ONLY direct-light PI bridge.
     return (f.diffuse * ao.directAmbientOcclusion + f.specular * ao.directSpecularOcclusion)
@@ -152,32 +157,16 @@ float3 TsuOPBRURPFragment(InputData inputData, TsukuyomiOpenPBRPrepared p,
     else indirect = TsukuyomiOpenPBREvaluateIBLBalanced(p, e);
     float3 color = indirect.diffuse * ao.indirectAmbientOcclusion * options.indirectDiffuseIntensity
                  + indirect.specular * ao.indirectSpecularOcclusion * options.indirectSpecularIntensity;
-#ifdef _LIGHT_LAYERS
-    if (IsMatchingLightLayer(main.layerMask, layers))
-#endif
+    TSUKUYOMI_IF_LIGHT_LAYER_MATCHES(main, layers)
         color += TsuOPBRURPLight(p, main, ao, options, high);
 #if defined(_ADDITIONAL_LIGHTS)
-    uint count = GetAdditionalLightsCount();
-    #if USE_CLUSTER_LIGHT_LOOP
-    [loop] for (uint lightIndex = 0; lightIndex < min(URP_FP_DIRECTIONAL_LIGHTS_COUNT, MAX_VISIBLE_LIGHTS); ++lightIndex)
-    {
-        CLUSTER_LIGHT_LOOP_SUBTRACTIVE_LIGHT_CHECK
-        Light light = GetAdditionalLight(lightIndex, inputData.positionWS, shadowMask);
-        #ifdef _LIGHT_LAYERS
-        if (IsMatchingLightLayer(light.layerMask, layers))
-        #endif
-            color += TsuOPBRURPLight(p, light, ao, options, high);
-    }
-    #endif
-    LIGHT_LOOP_BEGIN(count)
-        Light light = GetAdditionalLight(lightIndex, inputData.positionWS, shadowMask);
-        #ifdef _LIGHT_LAYERS
-        if (IsMatchingLightLayer(light.layerMask, layers))
-        #endif
-            color += TsuOPBRURPLight(p, light, ao, options, high);
-    LIGHT_LOOP_END
+    TSUKUYOMI_ADDITIONAL_LIGHTS(light, shadowMask, layers,
+        color += TsuOPBRURPLight(p, light, ao, options, high));
 #endif
 #if defined(_ADDITIONAL_LIGHTS_VERTEX)
+    #if TSUKUYOMI_CAPTURE_DIFFUSE
+    tsukuyomiDirectDiffuse += inputData.vertexLighting * p.material.baseColor * (1.0 - p.material.metalness);
+    #endif
     // Vertex irradiance has no incoming directions: diffuse-only approximation.
     color += inputData.vertexLighting * p.material.baseColor * (1.0 - p.material.metalness);
 #endif

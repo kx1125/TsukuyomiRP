@@ -1,12 +1,29 @@
 # Character and toon materials
 
-Use the Unity 6.7 development package with URP Forward or Forward+. Existing shader names, material property names, pass tags and texture packing are retained. No material conversion or global keyword is required.
+Use the Unity 6.7 development package with URP Forward or Forward+. Shader names, material property names and texture packing remain stable. No material conversion or global keyword is required.
 
 ## CharacterStandard and EnvironmentCommon
 
 Both use the opaque material controls. RMOE stores roughness, metallic, occlusion and the emission mask in RGBA. The default property drawers retain the style controls. The inspector synchronizes the normal, clipping, emission and lighting switches and the opaque or cutout queue offset. Explicit queues outside those two ranges stay untouched. Alpha clip uses base texture alpha times tint alpha. Set the same cull mode for the surface and motion vectors. Existing outline settings still require the outline drawing path.
 
 EnvironmentCommon applies the light colour, falloff and shadows to each direct light. Width zero means a hard threshold. Turn off Specular Highlights to suppress the direct lobe even when Specular Remap is enabled. Rim contrast needs a camera depth texture available before opaque shading. With no valid surface depth, screen-space contrast contributes zero. With no reflection provider, assign a lat-long Environment Map. The existing SSR or planar path can replace that input when active. Environment Reflections disables the indirect specular term when unchecked. CharacterStandard shares its material input with Lit/PBR and has no separate SSR toggle.
+
+### EnvironmentCommon rendering paths
+
+EnvironmentCommon and OpenPBR share vertex setup, lighting inputs, GI initialization, fog and output packing in [ForwardCommon.hlsl](../Shaders/Materials/Shared/Passes/ForwardCommon.hlsl). The extra pair of curvature UVs belongs to EnvironmentCommon. `TsukuyomiToonURP.hlsl` handles camera and light integration. `TsukuyomiToonLighting.hlsl` evaluates the stylized response. External includes can continue to use `TsukuyomiLightingToon.hlsl`.
+
+The `ForwardLit` and `DepthNormals` passes use the `UniversalForwardOnly` and `DepthNormalsOnly` LightMode tags. Custom renderer lists should include these tags. Deferred and Deferred+ draw the surface through the opaque forward fallback. Per-vertex additional lights contribute diffuse irradiance, including diffuse history when enabled. Directional highlights and rims require per-pixel lights.
+
+Screen-space occlusion attenuates direct diffuse and specular lighting according to the direct lighting strength. Curvature, depth rim and Fresnel accents keep their separate shadow visibility. The depth rim reuses one center depth check per fragment and samples the offset separately for each eligible light.
+
+### EnvironmentCommon controls
+
+* **Burley Rough Diffuse** enables `_DISNEY_DIFFUSE_BURLEY`. It is off by default so existing Toon materials retain their colour bands. With the switch on, **Rough Diffuse Strength** interpolates from the original band at 0 to the Burley response at 1. The response uses the surface roughness and viewing and lighting angles. It affects the main and additional lights and the direct diffuse history. Specular, rim, emission and indirect light keep their own controls.
+* **Normal Map** tiling and offset are relative to the albedo UV. The identity transform keeps the maps aligned. Forward and DepthNormals use the same transform. The curvature map keeps its own UV channel and transform.
+* **Emission Color** enables `_EMISSION` when any RGB channel is positive. Forward and Meta multiply the emission by the RMOE alpha mask while enabled. The material inspector synchronizes this keyword for both opaque and transparent materials.
+* **Queue Offset** accepts offsets from −50 to +50 on managed queues. A transparent material with a custom queue outside 2950–3050 retains its explicit order.
+
+When changing materials from a script, set `_UseBurleyDiffuse` and the matching `_DISNEY_DIFFUSE_BURLEY` keyword together. Set `_EMISSION` on the material when driving emission through a property block. Include the enabled shader variants in the build for runtime switching.
 
 ## Face
 

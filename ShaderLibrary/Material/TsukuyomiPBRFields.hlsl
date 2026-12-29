@@ -1,0 +1,23 @@
+// Shared UnityPerMaterial prefix. Keep order and precision identical for PBR and OpenPBR.
+float4 _BaseMap_ST;
+float4 _BaseMap_TexelSize;
+half4 _BaseColor;
+half4 _EmissionColor;
+half _Cutoff;
+half _Roughness;
+half _Metallic;
+half _BumpScale;
+half _OcclusionStrength;
+half _ClearCoatMask;
+half _ClearCoatSmoothness;
+half _MicroShadowOpacity;
+half _RoughDiffuseStrength;
+half _IndirectSpecularFGDStrength;
+half _IndirectDiffuseIntensity;
+half _IndirectSpecularIntensity;
+half _HorizonOcclusionPower;
+half _Fsr3ReactiveScale;
+half _Fsr3CompositionScale;
+float _SrcBlend;
+float _DstBlend;
+UNITY_TEXTURE_STREAMING_DEBUG_VARS;

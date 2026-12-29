@@ -1,6 +1,12 @@
 #ifndef TSUKUYOMI_LIGHTING_DATA_INCLUDED
 #define TSUKUYOMI_LIGHTING_DATA_INCLUDED
 
+// Declare the diffuse history target before URP globals to preserve binding
+// order in variants that also use the clustered light lists.
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiDiffuseMrt.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/CommonLighting.hlsl"
+// URP GlobalIllumination calls EnvironmentBRDF, including in non-Lit passes.
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/BRDF.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Debug/Debugging3D.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/GlobalIllumination.hlsl"
 
@@ -19,6 +25,36 @@
 #endif
 
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiUrpLighting.hlsl"
+
+half3 TsukuyomiLightingLambert(half3 lightColor, half3 lightDir, half3 normal)
+{
+    half NdotL = saturate(dot(normal, lightDir));
+    return lightColor * NdotL;
+}
+
+half3 TsukuyomiVertexLighting(float3 positionWS, half3 normalWS)
+{
+    half3 vertexLightColor = half3(0.0h, 0.0h, 0.0h);
+
+#ifdef _ADDITIONAL_LIGHTS_VERTEX
+    uint lightsCount = GetAdditionalLightsCount();
+    uint meshRenderingLayers = GetMeshRenderingLayer();
+
+    LIGHT_LOOP_BEGIN(lightsCount)
+        Light light = GetAdditionalLight(lightIndex, positionWS);
+
+        #ifdef _LIGHT_LAYERS
+        if (IsMatchingLightLayer(light.layerMask, meshRenderingLayers))
+        #endif
+        {
+            half3 lightColor = light.color * light.distanceAttenuation;
+            vertexLightColor += TsukuyomiLightingLambert(lightColor, light.direction, normalWS);
+        }
+    LIGHT_LOOP_END
+#endif
+
+    return vertexLightColor;
+}
 
 struct TsukuyomiLightingData
 {
@@ -73,15 +109,29 @@ URP_LIGHT_ACCUM4 TsukuyomiCalculateFinalColor(TsukuyomiLightingData lightingData
     return URP_LIGHT_ACCUM4(TsukuyomiCalculateLightingColor(lightingData, 1.0h), alpha);
 }
 
-TsukuyomiLightingData TsukuyomiCreateLightingData(InputData inputData, SurfaceData surfaceData)
+URP_LIGHT_ACCUM4 TsukuyomiFinishLighting(TsukuyomiLightingData lightingData, half alpha)
+{
+#if REAL_IS_HALF && !defined(_EXPOSURE)
+    return min(TsukuyomiCalculateFinalColor(lightingData, alpha), HALF_MAX);
+#else
+    return TsukuyomiCalculateFinalColor(lightingData, alpha);
+#endif
+}
+
+TsukuyomiLightingData TsukuyomiCreateLightingData(InputData inputData, half3 emission)
 {
     TsukuyomiLightingData lightingData;
     lightingData.giColor = inputData.bakedGI;
-    lightingData.emissionColor = surfaceData.emission;
+    lightingData.emissionColor = emission;
     lightingData.vertexLightingColor = half3(0.0h, 0.0h, 0.0h);
     lightingData.mainLightColor = half3(0.0h, 0.0h, 0.0h);
     lightingData.additionalLightsColor = half3(0.0h, 0.0h, 0.0h);
     return lightingData;
+}
+
+TsukuyomiLightingData TsukuyomiCreateLightingData(InputData inputData, SurfaceData surfaceData)
+{
+    return TsukuyomiCreateLightingData(inputData, surfaceData.emission);
 }
 
 #endif

@@ -2,6 +2,7 @@
 #define TSUKUYOMI_SPECULAR_PBR_LIGHTING_INCLUDED
 
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiLightLoop.hlsl"
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiEnvironmentReflection.hlsl"
 #define TSUKUYOMI_OPENPBR_SAMPLE_ENVIRONMENT TsukuyomiGlossyEnvironmentReflection
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/OpenPBR/TsukuyomiOpenPBRURP.hlsl"
@@ -78,30 +79,11 @@ TsukuyomiOpenPBRResponse SpecularPBRLightingHigh(InputData inputData, TsukuyomiO
     TsukuyomiOpenPBRResponse result = TsukuyomiOpenPBREvaluateIBLHigh(p, environment, specularStrength);
     result.diffuse *= ao.indirectAmbientOcclusion * options.indirectDiffuseIntensity;
     result.specular *= ao.indirectSpecularOcclusion * options.indirectSpecularIntensity;
-#if defined(_LIGHT_LAYERS)
-    if (IsMatchingLightLayer(main.layerMask, layers))
-#endif
+    TSUKUYOMI_IF_LIGHT_LAYER_MATCHES(main, layers)
         SpecularPBRAccumulateLight(result, p, main, ao, options, specularStrength, transmission);
 #if defined(_ADDITIONAL_LIGHTS)
-    uint pixelLightCount = GetAdditionalLightsCount();
-#if USE_CLUSTER_LIGHT_LOOP
-    [loop] for (uint lightIndex = 0; lightIndex < min(URP_FP_DIRECTIONAL_LIGHTS_COUNT, MAX_VISIBLE_LIGHTS); ++lightIndex)
-    {
-        CLUSTER_LIGHT_LOOP_SUBTRACTIVE_LIGHT_CHECK
-        Light light = TsukuyomiAdditionalLight(lightIndex, inputData.positionWS, shadowMask);
-#if defined(_LIGHT_LAYERS)
-        if (IsMatchingLightLayer(light.layerMask, layers))
-#endif
-            SpecularPBRAccumulateLight(result, p, light, ao, options, specularStrength, transmission);
-    }
-#endif
-    LIGHT_LOOP_BEGIN(pixelLightCount)
-        Light light = TsukuyomiAdditionalLight(lightIndex, inputData.positionWS, shadowMask);
-#if defined(_LIGHT_LAYERS)
-        if (IsMatchingLightLayer(light.layerMask, layers))
-#endif
-            SpecularPBRAccumulateLight(result, p, light, ao, options, specularStrength, transmission);
-    LIGHT_LOOP_END
+    TSUKUYOMI_ADDITIONAL_LIGHTS(light, shadowMask, layers,
+        SpecularPBRAccumulateLight(result, p, light, ao, options, specularStrength, transmission));
 #endif
 #if defined(_ADDITIONAL_LIGHTS_VERTEX)
     result.diffuse += inputData.vertexLighting * p.material.baseColor * (1.0 - p.material.metalness);

@@ -1,3 +1,4 @@
+using Tsukuyomi.Rendering.Editor.ShaderGUI;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -7,27 +8,19 @@ namespace Tsukuyomi.Rendering.Editor
     {
         public override void ValidateMaterial(Material material)
         {
-            CoreUtils.SetKeyword(material, "_NORMALMAP", material.GetTexture("_BumpMap") != null);
-            bool clip = material.GetFloat("_AlphaClip") > 0.5f;
-            bool transparent = material.GetFloat("_Surface") > 0.5f;
-            CoreUtils.SetKeyword(material, "_ALPHATEST_ON", clip);
-            CoreUtils.SetKeyword(material, "_SURFACE_TYPE_TRANSPARENT", transparent);
-            CoreUtils.SetKeyword(material, "_SCREENSPACEREFLECTIONS_OFF", material.GetFloat("_ScreenSpaceReflections") < 0.5f);
-            CoreUtils.SetKeyword(material, "_RECEIVE_SHADOWS_OFF", material.GetFloat("_ReceiveShadows") < 0.5f);
-            CoreUtils.SetKeyword(material, "_SPECULARHIGHLIGHTS_OFF", material.GetFloat("_SpecularHighlights") < 0.5f);
-            CoreUtils.SetKeyword(material, "_ENVIRONMENTREFLECTIONS_OFF", material.GetFloat("_EnvironmentReflections") < 0.5f);
-            material.SetFloat("_AlphaToMask", clip && !transparent ? 1f : 0f);
+            bool emission = LitMaterialState.SetRMOEKeywords(material, useThreshold: true);
+            bool clip = LitMaterialState.IsClipped(material);
+            bool transparent = LitMaterialState.IsTransparent(material);
+            LitMaterialState.SetSurfaceKeywords(material, transparent, clip);
             if (!transparent)
             {
-                material.SetOverrideTag("RenderType", clip ? "TransparentCutout" : "Opaque");
+                LitMaterialState.SetOpaqueTag(material, clip);
                 if (material.rawRenderQueue == -1 || material.rawRenderQueue == (int)RenderQueue.AlphaTest ||
                     material.rawRenderQueue == (int)RenderQueue.Geometry)
                     material.renderQueue = clip ? (int)RenderQueue.AlphaTest : -1;
             }
 
-            Color emission = material.GetColor("_EmissionColor");
-            CoreUtils.SetKeyword(material, "_EMISSION", emission.maxColorComponent > 0);
-            material.globalIlluminationFlags = emission.maxColorComponent > 0
+            material.globalIlluminationFlags = emission
                 ? material.globalIlluminationFlags & ~MaterialGlobalIlluminationFlags.EmissiveIsBlack
                 : material.globalIlluminationFlags | MaterialGlobalIlluminationFlags.EmissiveIsBlack;
         }

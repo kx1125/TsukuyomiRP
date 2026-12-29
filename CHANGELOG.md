@@ -4,6 +4,21 @@ The Unity 6.7 series uses tags of the form `6.7/vX.Y.Z`. The package version con
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-29
+
+Install with `https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.4.0`.
+
+### Added
+
+- CharacterNPR supports URP lighting, head orientation controls and contour rendering through ObjectOutlinePass.
+
+### Changed
+
+- Material shaders now live in `Shaders/Materials/`. Shader names and asset GUIDs are preserved. The [material guide](Documentation~/MaterialValidation.md) maps old paths to the new files. Tools that load ShaderLab sources by path should update their paths.
+- PBR, OpenPBR and Toon share material input helpers, Forward setup, auxiliary passes, BRDF operations and inspector controls. Existing HLSL include paths continue to work.
+- Shared keyword groups and stage-specific declarations reduce redundant shader variants. SpecularPBR skin passes omit unused work.
+- Standard particle inspector toggles no longer create undeclared keywords. Explicit soft-particle and custom-data keywords remain available.
+
 ## [0.3.0] - 2026-12-28
 
 Install with `https://github.com/kx1125/TsukuyomiRP.git#6.7/v0.3.0`. See [Sky and time of day](README.md#sky-and-time-of-day) for setup.

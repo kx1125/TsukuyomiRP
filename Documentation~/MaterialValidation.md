@@ -1,5 +1,90 @@
 # Unity 6.7 材质配置与验证
 
+## 材质 Shader 目录与命名
+
+从 [Shaders/Materials](../Shaders/Materials/) 找 ShaderLab 入口。Unity 菜单名与磁盘目录各自维护。下表中的菜单名省略 `TsukuyomiRP/`，文件名省略 `.shader`。屏幕空间效果、后处理和第三方升频算法沿用各自的功能目录。
+
+| 目录 | 文件名 | Unity 菜单名 |
+| --- | --- | --- |
+| [PBR](../Shaders/Materials/PBR/) | `PBR`、`SpecularPBR` | `Lit/PBR`、`Lit/SpecularPBR` |
+| [OpenPBR](../Shaders/Materials/OpenPBR/) | `OpenPBRBalanced`、`OpenPBRHigh` | `OpenPBR/Balanced`、`OpenPBR/High` |
+| [Toon](../Shaders/Materials/Toon/) | `ToonEnvironmentCommon` | `Toon/EnvironmentCommon` |
+| [Character](../Shaders/Materials/Character/) | `CharacterStandard`、`CharacterFace`、`CharacterHair`、`CharacterNPR` | `Lit/Character/` 加文件名 |
+| [Transparent](../Shaders/Materials/Transparent/) | `Glass`、`Water` | `Lit/Glass`、`Lit/Water` |
+| [Particles](../Shaders/Materials/Particles/) | `ParticlesStandard`、`ParticlesDecal` | `Particles/Particles_Standard`、`Particles/Particles_Decal` |
+
+### 新增或迁移文件
+
+- 材质目录和文件用 PascalCase，保留 PBR、NPR、UV、GI 等缩写。ShaderLab 放在材质族根目录，文件名标识材质和档位。ShaderLab 保留属性、渲染状态、入口点、Pass 顺序和材质专属关键字。
+- 独立的 Pass 实现放在材质族的 `Passes/`，用 `材质名 + ForwardPass`、`DepthNormalsPass`、`MetaPass` 等后缀。多个材质族共用的插值、输出和辅助 Pass 放在 [Shared/Passes](../Shaders/Materials/Shared/Passes/)。公开的 HLSL 函数与宏保留原名。
+- 共用变体声明放在 [Shared/Variants](../Shaders/Materials/Shared/Variants/)，材质专属组放在材质族根目录，文件名以 `Variants.hlsl` 结尾。使用 `#include_with_pragmas` 引入。只有编译阶段、作用域、备选项和顺序都相同的声明才能共用。保留各 Pass 的目标级别和入口点。使用 `instancing_options renderinglayer` 的 Pass 直接声明实例化选项，移入公共头后曾出现 D3D 编译结果差异。
+- 纹理与常量布局放在 [ShaderLibrary/Material](../ShaderLibrary/Material/)。PBR 和 OpenPBR 在原位置引入同一组基础字段与 DOTS 元数据，OpenPBR 在末尾追加涂层等字段。粒子与投射贴花在各自的 Shader 入口固定布局，保持两者原有的精度、偏移与 UV 旋转方式。
+- 光照函数放在 `ShaderLibrary` 的对应模型目录。按功能修改公共实现时同时验证所有引用它的材质。OpenPBR 的两个档位各自保留可序列化属性与渲染状态，全体 Pass 从各自的 `HLSLINCLUDE` 继承同一质量选项。
+
+### 旧项目兼容
+
+本轮移动的资源均携带原 `.meta`。现有材质、`Shader.Find`、`UsePass`、关键字和 ShaderGUI 绑定继续使用原标识。旧的 `Shaders/Lit`、`Shaders/OpenPBR`、`Shaders/Toon`、`Shaders/Character` 中的 HLSL 及 `ShaderLibrary/Toon/ToonEnvironmentCommonInput.hlsl` 只做单向转发。新代码直接引用实际文件，外部工程可逐步更新。
+
+自定义工具若按旧文件路径加载 `.shader`，请按上表更新路径，或使用 `AssetDatabase.GetAssetPath(Shader.Find(...))`。读取源码做插桩时，先解析公共变体声明，再替换目标指令。请勿复制同名 ShaderLab 作为兼容入口，以免同名资源竞争。
+
+## 材质关键字与变体
+
+标准粒子的布尔属性使用 `ToggleUI`，避免面板自动生成未声明的关键字。软粒子和自定义数据由 `ParticlesStandardGUI` 显式管理 `_SOFTPARTICLES_ON` 与 `_USECUSTOMDATA`。已有材质无需重建。
+
+先按 Pass 的实际输出选择变体组，再检查顶点输入、插值结构和片元采样分别受哪些开关影响。变体组按用途维护，沿用原关键字名、作用域和默认分支。
+
+| 使用位置 | 维护约定 |
+| --- | --- |
+| Forward | `ForwardSpecularVariants.hlsl` 声明材质的高光与环境反射开关。`ForwardSSRVariants.hlsl` 同时声明相机 SSR 开关和材质禁用选项。水面只使用相机 SSR 开关，玻璃保留自身的折射分组。平面反射按材质单独声明。 |
+| SpecularPBR 皮肤遮罩 | `SSSSkinMask` 与 FSR3 遮罩共用位置和基础 UV 输入。保留皮肤开关、裁剪、LOD、实例化、DOTS 和立体渲染。URP 的 `AlphaDiscard` 读取调试场景覆盖模式，因此片元还需要 `DEBUG_DISPLAY`。 |
+| SpecularPBR 皮肤光照 | 只在 `SSSSkinLighting` 的变体声明前定义 `TSUKUYOMI_DIFFUSE_ONLY`。它保留漫反射、透射、阴影、贴花、AO 和 GI，省去高光、反射探针、SSR、平面反射及自发光。最终 Forward 仍负责合成。 |
+| 深度和法线 | 共用的 DepthNormals 顶点固定传递 UV，裁剪与光滑度可以限定在片元阶段。SpecularPBR 的法线与细节法线开关还控制切线插值。ShadowCaster、DepthOnly、MotionVectors 的裁剪开关也可能改变顶点输出。 |
+| 粒子和投射贴花 | 五组 UV 模式和溶解仅由片元读取。标准粒子的自定义数据、软粒子与菲涅耳仍改变顶点输出。投射贴花的自定义数据只在片元阶段读取。 |
+
+材质本地开关沿用 `shader_feature_local` 或 `multi_compile_local`。运行时切换的 `_SSS_ON`、`_TSUKUYOMI_PLANAR_REFLECTION` 和 `SPECULAR_REMAP` 仍保留可切换的分支。相机、渲染器和 URP 全局关键字由对应的全局变体组管理。修改构建裁剪前要检查运行时配置和 Volume 切换，尤其是 AO 与屏幕空间阴影。
+
+回归时对照 Unity 导入后的 Pass 和阶段关键字，检查相同请求下的编译结果并比较画面。分阶段声明的收益取决于图形后端。编辑器裁剪前组合数、实际编译的程序数和 Player 包体大小需分别统计。
+
+## 光照模型与 ShaderGUI
+
+从材质的 Forward Pass 进入对应模型。每个模型先准备 BRDF 数据，再根据像素位置读取灯光、阴影和环境，最后累加各光源的贡献。以下 HLSL 路径相对于 `ShaderLibrary/`。
+
+| 需要调整的行为 | 维护位置 |
+| --- | --- |
+| PBR 单灯响应、微阴影、粗糙漫反射、清漆 | `PBR/TsukuyomiPBRLighting.hlsl`，玻璃直接复用单灯计算 |
+| PBR 主光、PCSS、烘焙 GI、调试输出 | `PBR/TsukuyomiPBRURP.hlsl`，间接光照保留在 `Lighting/TsukuyomiGlobalIllumination.hlsl` |
+| Toon 色阶、Schlick-GGX 高光与重映射 | `Toon/TsukuyomiToonBRDF.hlsl`，`ToonBRDFData.hlsl` 在原有字段与 URP BRDFData 间转换，基础层和清漆调用 URP 初始化函数 |
+| Toon 边缘高光、逐灯响应与屏幕空间轮廓光 | `Toon/TsukuyomiToonLighting.hlsl` 和 `Toon/TsukuyomiToonRim.hlsl`。轮廓光的中心深度按像素缓存，偏移深度按光源读取 |
+| Toon 主光阴影色带、贴图反射、平面反射与 SSR | `Toon/TsukuyomiToonURP.hlsl` |
+| 公共点积、DFG 近似、遮蔽和最终颜色 | `Lighting/TsukuyomiBRDF.hlsl`、`TsukuyomiEvaluateMaterial.hlsl` 和 `TsukuyomiLightingData.hlsl`。各模型分别选择可见性函数、Fresnel 角度和背光处理 |
+| 附加光、聚类方向光和光照层过滤 | `Lighting/TsukuyomiLightLoop.hlsl`。与 URP 的 LIGHT_LOOP_BEGIN 一样，调用位置需要有名为 `inputData` 的像素输入。每个模型提供单次累加表达式。OpenPBR、皮肤和玻璃保留各自的材质响应 |
+
+外部材质可继续引用 `Lighting/TsukuyomiLightingPBR.hlsl` 和 `Lighting/TsukuyomiLightingToon.hlsl` 并使用双参数片元入口。引入全局光照前须先声明 URP BRDF。保持漫反射历史输出在 URP 全局资源之前声明，避免聚类变体的资源绑定顺序改变。
+
+编辑器中的 `Editor/ShaderGUI/MaterialInspector.cs` 负责属性控件、混合值、撤销记录和多选校验。`LitMaterialState.cs` 负责公共关键字、AlphaToMask、RenderType 和旧版纹理与颜色的同步。具体 GUI 保留以下策略。
+
+- PBR 管理混合因子和深度写入，队列偏移向零截断。玻璃有独立的折射与高光混合规则。
+- 环境 Toon 与 CharacterStandard 只在各自管理的队列范围内调整顺序，保留已有的透明混合。队列偏移沿用 `Mathf.RoundToInt`。
+- OpenPBR 在开关值小于 0.5 时关闭对应光照功能，PBR、Toon 与玻璃在值为 0 时关闭。发光的 GI 标志继续由各自的校验入口处理。
+- SpecularPBR 仍由运行时 `TsukuyomiSpecularPBRMaterial` 校验皮肤模式和 SSS 通道。材质面板继续在撤销或重做时同步这些状态。
+
+## 材质输入和 Pass 的维护位置
+
+修改材质前先确认差异属于贴图含义、几何输入、光照模型还是输出阶段。保留各 Shader 的属性、关键字、Pass 入口、`UnityPerMaterial` 和 DOTS 元数据声明。共享函数应在对应材质的声明之后引入。
+
+| 维护位置 | 负责的行为 | 需要保留的差异 |
+| --- | --- | --- |
+| `ShaderLibrary/Material/TsukuyomiSurfaceInput.hlsl` | 基础图、透明裁剪、法线解码和切线基 | Face 和 Hair 的深度法线另用全精度矩阵 |
+| `ShaderLibrary/Material/TsukuyomiRMOE.hlsl` 和 `TsukuyomiRMOEDOTS.hlsl` | PBR、CharacterStandard、OpenPBR、环境 Toon 的 RMOE 采样与实例属性缓存 | R/G/B/A 分别对应粗糙度、金属度、遮蔽和自发光遮罩。SpecularPBR 使用独立 Mask。Toon 保留法线贴图变换和发光开关 |
+| `Shaders/Materials/Shared/Passes/ForwardInputs.hlsl` | 顶点插值、`InputData`、光照贴图、探针和屏幕空间 GI | Toon 需要原始曲率 UV。OpenPBR 的涂层和各向异性仍需要切线。SpecularPBR 保留皮肤通道的屏幕坐标与法线修正 |
+| `Shaders/Materials/Shared/Passes/ForwardCommon.hlsl` | `TsukuyomiPrepareForward` 处理 LOD、调试数据和贴花，再计算 GI。`TsukuyomiFinishForward` 处理大气、雾、Alpha、漫反射历史或渲染层输出 | 光照模型由各自的 Forward 入口调用。PBR 在雾后对最终颜色做 Multiply，OpenPBR 和环境 Toon 调制基础色。SpecularPBR 单独组织 SSS 输出 |
+| `Shaders/Materials/Shared/Passes/DepthNormalsCommon.hlsl` | 深度法线顶点、透明裁剪和 LOD | 光滑度来源、SSR 开关和皮肤视半球修正由材质入口控制 |
+| `Shaders/Materials/Character/Passes/CharacterDepthNormalsCommon.hlsl` | Face 和 Hair 的深度法线顶点与切线空间转换 | 保留各自的贴图解码、双面处理与裁剪规则 |
+
+复用 PBR 的 DepthNormals 或 Meta 时，先包含对应的材质输入。直接包含这两个 Pass 时默认使用 PBR 输入。新增材质不要自行定义其他输入文件的头文件保护宏。配置 Forward 的局部宏在包含公共文件后立即取消定义。
+
+回归时先比较属性、关键字、Pass 顺序、LightMode 和常量布局，再分别检查透明混合、贴花后的 GI、法线与裁剪覆盖、Meta 自发光以及 DOTS 变体。角色场景还需单独检查描边和侧光。
+
 <a id="materials43"></a>
 
 ## 4.3C–H 集成配置 · 2026-12-19
@@ -50,7 +135,7 @@ PackageDev 的 `Artifacts/Phase4/Materials/20261219-0220/` 保存联合验证、
 | Lit/SpecularPBR | 同样的滑杆和纹理值，使用 PBR Mask，独立 AO 与自发光图置白。依次选择 Common、Skin | 高光强度取 R，粗糙度为 0.5G + 0.5，金属度为 0.5B。A 进入 Skin 遮罩。Skin 的 SSS 节点会引入深度法线预通道和模糊，需计入整条路径 |
 | 两档 OpenPBR | Coat 权重 1，基础法线留空，只挂带条纹的 Coat Normal。再加入与条纹垂直的基础法线 | 仅涂层贴图未打开 `_NORMALMAP`，涂层法线 XY 读回为 0，画面与无图一致。存在基础法线时涂层贴图起效 |
 | Lit/Glass | 开启 Opaque Texture 和 Depth Texture。关闭折射和环境反射，分别打开高光或 MatCap | 片元 RGB 有贡献，但输出 Alpha 为 0，混合后只见背景。开启折射走覆盖式合成，后绘的玻璃可能覆盖先绘的透明物 |
-| Lit/Water | 分别切换顶点波、实例化和焦散。检查 [WaterForwardPass](../Shaders/Lit/Passes/WaterForwardPass.hlsl#L69) | 开启顶点波时顶点阶段找不到 `TsukuyomiAccumulateGerstnerWave`。该组合无法提供有效波形或计时。基线使用顶点波关闭的路径 |
+| Lit/Water | 分别切换顶点波、实例化和焦散。检查 [WaterForwardPass](../Shaders/Materials/Transparent/Passes/WaterForwardPass.hlsl#L69) | 开启顶点波时顶点阶段找不到 `TsukuyomiAccumulateGerstnerWave`。该组合无法提供有效波形或计时。基线使用顶点波关闭的路径 |
 | Lit/Water 岸线 | 保持波相、水深、岸线和眼位不变，45° 俯视，绕视线旋转 180°，对齐图像再比较 | 有场景法线时泡沫宽度由 25 变为 76 像素。无生产者时两次均为 76 像素。原实现混用了视空间与世界空间的法线 |
 | Lit/Water 控件 | 改 `_Alpha`、`_ShadowCol`、`_QueueOffset`，用实际投影做对照 | 当时的样本透明度与阴影染色不改变 RGB，仅改偏移属性后实际队列仍为 3000 |
 

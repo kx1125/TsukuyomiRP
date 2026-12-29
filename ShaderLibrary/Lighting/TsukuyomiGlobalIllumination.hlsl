@@ -4,19 +4,13 @@
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/BRDF.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/GlobalIllumination.hlsl"
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiEvaluateMaterial.hlsl"
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiBRDF.hlsl"
 
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiEnvironmentReflection.hlsl"
 
 half3 TsukuyomiEnvironmentBRDFSpecularDFG(BRDFData brdfData, half NoV, half fresnelTerm)
 {
-    // Analytic split-sum DFG approximation used as a lightweight replacement for a preintegrated LUT.
-    float4 c0 = float4(-1.0, -0.0275, -0.572, 0.022);
-    float4 c1 = float4(1.0, 0.0425, 1.04, -0.04);
-    float4 r = brdfData.perceptualRoughness * c0 + c1;
-    float a004 = min(r.x * r.x, exp2(-9.28 * NoV)) * r.x + r.y;
-    float2 ab = float2(-1.04, 1.04) * a004 + r.zw;
-
-    half3 dfgSpecular = max(half3(0.0h, 0.0h, 0.0h), brdfData.specular * ab.x + ab.y);
+    half3 dfgSpecular = TsukuyomiAnalyticDFG(brdfData, NoV);
     half3 urpSpecular = EnvironmentBRDFSpecular(brdfData, fresnelTerm);
     return lerp(urpSpecular, dfgSpecular, saturate(_IndirectSpecularFGDStrength));
 }

@@ -13,16 +13,8 @@ namespace Tsukuyomi.Rendering.Editor.ShaderGUI
                 new GUIContent(label), Find(name), extra == null ? null : Find(extra));
 
             EditorGUI.BeginChangeCheck();
-            var mode = Find("_MaterialType");
-            EditorGUI.showMixedValue = mode.hasMixedValue;
-            EditorGUI.BeginChangeCheck();
-            int selected = EditorGUILayout.Popup("Material Type", Mathf.RoundToInt(mode.floatValue), new[] { "Common", "Skin" });
-            if (EditorGUI.EndChangeCheck())
-            {
-                editor.RegisterPropertyChangeUndo("Material Type");
-                mode.floatValue = selected;
-            }
-            EditorGUI.showMixedValue = false;
+            var ui = new MaterialInspector(editor, properties);
+            var mode = ui.Popup("Material Type", "_MaterialType", new[] { "Common", "Skin" });
             Property("_Cull"); Property("_AlphaClip");
             if (Find("_AlphaClip").floatValue > 0.5f || Find("_AlphaClip").hasMixedValue) Property("_Cutoff");
             EditorGUILayout.Space();
@@ -61,7 +53,7 @@ namespace Tsukuyomi.Rendering.Editor.ShaderGUI
             editor.EnableInstancingField(); editor.DoubleSidedGIField();
             EditorGUI.EndChangeCheck();
             // Includes Undo/Redo and newly created materials whose default pass state is enabled.
-            foreach (Object target in editor.targets) ValidateMaterial((Material)target);
+            MaterialInspector.ValidateTargets(editor, this);
         }
 
         public override void ValidateMaterial(Material material) => TsukuyomiSpecularPBRMaterial.Validate(material);

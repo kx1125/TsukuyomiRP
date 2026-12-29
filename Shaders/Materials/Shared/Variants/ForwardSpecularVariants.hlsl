@@ -1,0 +1,3 @@
+// Material controls for direct highlights and environment reflections.
+#pragma shader_feature_local_fragment _SPECULARHIGHLIGHTS_OFF
+#pragma shader_feature_local_fragment _ENVIRONMENTREFLECTIONS_OFF

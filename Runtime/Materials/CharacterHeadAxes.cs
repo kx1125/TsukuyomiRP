@@ -15,16 +15,17 @@ namespace Tsukuyomi.Rendering.CharacterNPR
         static readonly int ForwardId = Shader.PropertyToID("_NprHeadForward");
         static readonly int RightId = Shader.PropertyToID("_NprHeadRight");
 
+        static readonly int PositionId = Shader.PropertyToID("_NprHeadPosition");
+
         struct Binding
         {
             public Renderer target;
-            public bool ownsBlock;
-            public Vector4 previousForward, previousRight;
+            public Vector4 previousForward, previousRight, previousPosition;
         }
 
         MaterialPropertyBlock block;
         Binding[] bound;
-        Vector3 lastForward, lastRight;
+        Vector3 lastForward, lastRight, lastPosition;
         bool dirty;
 
         void OnEnable() => UpdateAxes();
@@ -69,8 +70,11 @@ namespace Tsukuyomi.Rendering.CharacterNPR
                 block ??= new MaterialPropertyBlock();
                 bound = new Binding[targets.Length];
             }
-            if (!bind && !dirty && !externalWrite && forward == lastForward && right == lastRight) return;
+            Vector3 position = head.position;
+            if (!bind && !dirty && !externalWrite && forward == lastForward && right == lastRight &&
+                position == lastPosition) return;
 
+            var positionValue = new Vector4(position.x, position.y, position.z, 1);
             var forwardValue = new Vector4(forward.x, forward.y, forward.z, 1);
             var rightValue = new Vector4(right.x, right.y, right.z, 1);
             for (int i = 0; i < bound.Length; i++)
@@ -83,22 +87,19 @@ namespace Tsukuyomi.Rendering.CharacterNPR
                     bound[i] = new Binding
                     {
                         target = target,
-                        ownsBlock = block.isEmpty,
                         previousForward = block.GetVector(ForwardId),
-                        previousRight = block.GetVector(RightId)
+                        previousRight = block.GetVector(RightId),
+                        previousPosition = block.GetVector(PositionId)
                     };
-                }
-                else if (externalWrite)
-                {
-                    // Unity cannot enumerate arbitrary properties added by another writer.
-                    bound[i].ownsBlock = false;
                 }
                 block.SetVector(ForwardId, forwardValue);
                 block.SetVector(RightId, rightValue);
+                block.SetVector(PositionId, positionValue);
                 target.SetPropertyBlock(block);
             }
             lastForward = forward;
             lastRight = right;
+            lastPosition = position;
             dirty = false;
         }
 
@@ -113,16 +114,15 @@ namespace Tsukuyomi.Rendering.CharacterNPR
                 // Do not overwrite a replacement block or another head driver.
                 var forward = block.GetVector(ForwardId);
                 var right = block.GetVector(RightId);
-                if (forward.w != 1 || right.w != 1 || (Vector3)forward != lastForward || (Vector3)right != lastRight)
+                var position = block.GetVector(PositionId);
+                if (forward.w != 1 || right.w != 1 || position.w != 1 || (Vector3)forward != lastForward ||
+                    (Vector3)right != lastRight || (Vector3)position != lastPosition)
                     continue;
-                if (binding.ownsBlock)
-                    target.SetPropertyBlock(null);
-                else
-                {
-                    block.SetVector(ForwardId, binding.previousForward);
-                    block.SetVector(RightId, binding.previousRight);
-                    target.SetPropertyBlock(block);
-                }
+                // The group and shadow receiver may have joined an initially empty block.
+                block.SetVector(ForwardId, binding.previousForward);
+                block.SetVector(RightId, binding.previousRight);
+                block.SetVector(PositionId, binding.previousPosition);
+                target.SetPropertyBlock(block);
             }
             bound = null;
         }

@@ -75,6 +75,8 @@ namespace Tsukuyomi.Rendering
             plan.Requires(main, ShadowDependencies.ContactDenoised, true);
             plan.Requires(main, ShadowDependencies.PerObject, true);
             plan.After(plan.Add(_restore, RenderPassEvent.BeforeRenderingTransparents, () => _active), main);
+            plan.After(plan.Add(new PerObjectShadowCleanup(), RenderPassEvent.AfterRenderingTransparents,
+                () => _active && _perObjectShadowsEnabled), main);
         }
         public override void Initialize()
         { InitializeKeywords(); MainLightShadowKeywordsRestorePass.InitializeKeywords(); }
@@ -324,9 +326,12 @@ namespace Tsukuyomi.Rendering
                 context.Builder.UseTexture(penumbraBlurTemp, AccessFlags.ReadWrite);
             }
             var screenShadow = UniversalRenderer.CreateRenderGraphTexture(context.RenderGraph, screenDesc, "_ScreenSpaceShadowmapTexture", false);
+            var baseDesc = screenDesc;
+            if (SystemInfo.IsFormatSupported(GraphicsFormat.R8_UNorm, GraphicsFormatUsage.Render))
+                baseDesc.graphicsFormat = GraphicsFormat.R8_UNorm;
             var screenSpaceShadowsMaterial = _screenSpaceShadowsMaterial;
             TextureHandle baseScreenShadow = !enablePcss && useMainLightShadow && screenSpaceShadowsMaterial != null
-                ? UniversalRenderer.CreateRenderGraphTexture(context.RenderGraph, screenDesc, "_TsukuyomiBaseScreenSpaceShadowmapTexture", false)
+                ? UniversalRenderer.CreateRenderGraphTexture(context.RenderGraph, baseDesc, "_TsukuyomiBaseScreenSpaceShadowmapTexture", false)
                 : TextureHandle.nullHandle;
             passData.Material = _material;
             passData.CameraData = context.CameraData;
@@ -370,6 +375,7 @@ namespace Tsukuyomi.Rendering
                 graphContext.cmd.SetGlobalMatrix(TsukuyomiCameraBridge.InverseVPId,
                     TsukuyomiCameraBridge.ShadowInvVP(depthOrigin, state.CameraData));
                 var cmd = CommandBufferHelpers.GetNativeCommandBuffer(graphContext.cmd);
+                graphContext.cmd.SetGlobalFloat("_TsukuyomiShadowRG", 1f);
                 graphContext.cmd.SetGlobalFloat("_TsukuyomiEnablePerObjectShadow", state.EnablePerObjectShadows ? 1f : 0f);
                 graphContext.cmd.SetGlobalVector(PenumbraTintId, state.PenumbraTint);
                 graphContext.cmd.SetGlobalFloat(ShadowRampIntensityId, state.ShadowRampIntensity);
@@ -436,8 +442,9 @@ namespace Tsukuyomi.Rendering
         {
             cameraDescriptor.depthStencilFormat = GraphicsFormat.None;
             cameraDescriptor.msaaSamples = 1;
-            cameraDescriptor.graphicsFormat = SystemInfo.IsFormatSupported(GraphicsFormat.R8_UNorm, GraphicsFormatUsage.Blend)
-                ? GraphicsFormat.R8_UNorm
+            cameraDescriptor.bindMS = false;
+            cameraDescriptor.graphicsFormat = SystemInfo.IsFormatSupported(GraphicsFormat.R8G8_UNorm, GraphicsFormatUsage.Render)
+                ? GraphicsFormat.R8G8_UNorm
                 : GraphicsFormat.B8G8R8A8_UNorm;
             return cameraDescriptor;
         }

@@ -8,7 +8,33 @@ namespace Tsukuyomi.Rendering
     [DisallowMultipleRendererFeature("Tsukuyomi")]
     public sealed class TsukuyomiFeature : ScriptableRendererFeature
     {
+#if UNITY_EDITOR
+        // URP prefilters before IPreprocessShaders. The profile can switch these passes per camera.
+        [UnityEditor.ShaderKeywordFilter.SelectIf(true, overridePriority: true, keywordNames: new[] { "", ShaderKeywordStrings.ScreenSpaceOcclusion })]
+        private const bool KeepScreenOcclusion = true;
+
+        [UnityEditor.ShaderKeywordFilter.SelectIf(true, keywordNames: ShaderKeywordStrings.MainLightShadowScreen)]
+        private const bool KeepScreenShadows = true;
+#endif
+
         public TsukuyomiPipelineProfile Profile;
+
+        [Tooltip("Request shared camera depth before opaque materials sample it. Reuses the URP prepass.")]
+        public bool materialDepthPrepass;
+        [System.NonSerialized] private MaterialDepthInput _materialDepth;
+
+        sealed class MaterialDepthInput : ScriptableRenderPass
+        {
+            public MaterialDepthInput()
+            {
+                renderPassEvent = RenderPassEvent.AfterRenderingPrePasses;
+                ConfigureInput(ScriptableRenderPassInput.Depth);
+            }
+
+            // URP schedules and publishes camera depth. This request has no draw or private target.
+            public override void RecordRenderGraph(UnityEngine.Rendering.RenderGraphModule.RenderGraph graph,
+                ContextContainer frameData) { }
+        }
 
         // Scene-local overrides never assign the renderer asset's serialized Profile.
         internal TsukuyomiPipelineProfile ResolvedProfile
@@ -69,6 +95,8 @@ namespace Tsukuyomi.Rendering
             }
             SynchronizeProfile();
             TsukuyomiTemporalData.Begin(renderingData.frameData);
+            if (materialDepthPrepass && !renderingData.cameraData.isPreviewCamera)
+                renderer.EnqueuePass(_materialDepth ??= new MaterialDepthInput());
             _session?.Enqueue(renderer, ref renderingData, this);
             if (TsukuyomiUpscalingBridge.Scaling(UniversalRenderPipeline.asset))
                 renderer.EnqueuePass(_observer ??= new TsukuyomiTemporalData.Observer());

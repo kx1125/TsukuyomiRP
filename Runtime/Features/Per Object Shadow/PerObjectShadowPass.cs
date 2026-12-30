@@ -21,6 +21,9 @@ namespace Tsukuyomi.Rendering
         [Range(0.0f, 1000.0f)]
         public float PerObjectShadowLengthOffset = 500.0f;
 
+        [Tooltip("Comparison radius in atlas texels for direct samples and the non-PCSS character shadow channel.")]
+        [Range(0, 4)] public float PerObjectShadowFilterTexels = .65f;
+
         [NonSerialized] private TsukuyomiPerObjectShadowCasterPass _pass;
         [NonSerialized] private readonly Dictionary<Camera, Dictionary<Renderer, uint>> _pending = new();
         [NonSerialized] private bool _warnedLayerConflict;

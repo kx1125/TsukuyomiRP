@@ -103,7 +103,59 @@ float _Outline;
 float4 _OutlineColor;
 float _OutlineMix;
 float _OutlineDepth;
+// Keep UnityPerMaterial identical in all passes and all three shading variants.
+float _ShadingModel;
+float _HairPeakScale;
+float4 _HairBaseTintColor;
+float4 _HairAddTintColor;
+float _Fsr3ReactiveScale;
+float _Fsr3CompositionScale;
+float _DiffuseOffset;
+float4 _EmotionMap_TexelSize;
+float _EmotionIndex;
+float _EmotionBlend;
+float4 _SDFRimColor;
+float _FaceRimOffScale;
+float _SkinRimOffScale;
+float _AnisotropyDirX;
+float _AnisotropyEdgeFade;
+float4 _LineMap_ST;
+float _UseLineMap;
+float _LineAmount;
+float _LineIntensity;
+float _LineRange;
+float _LineValue;
+float _LineSaturation;
+float _CharacterPart;
+float _ObjectShadowMode;
+float _LightingView;
+float _ObjectShadowStrength;
+float _ScreenAOStrength;
+float _PaletteStrength;
+float4 _HairShadowColor;
+float _HairShadowStrength;
+float _HairShadowLength;
+float _HairShadowVertical;
+float _HairShadowDepth;
+float _FringeOpacity;
+float _ScreenRimStrength;
+float _ScreenRimWidth;
+float _ScreenRimDepth;
+float _ScreenRimSoftness;
+float _ScreenRimLight;
+float _ScreenRimFade;
+float _OutlineLight;
+float _EyeContrast;
+float4 _LayerRimTint;
+float4 _LayerShadowTint;
 CBUFFER_END
+
+// Zero is the default for materials authored before character layers.
+bool NPRUsesCharacterLayers()
+{
+    return _CharacterPart >= 0.5;
+}
+
 TEXTURE2D(_BaseMap);
 TEXTURE2D(_DiffuseRamp);
 TEXTURE2D(_NormalMap);
@@ -114,8 +166,11 @@ TEXTURE2D(_FaceSDF);
 TEXTURE2D(_FaceMask);
 TEXTURE2D(_FaceHighlight);
 TEXTURE2D(_StrokeMap);
+TEXTURE2D(_EmotionMap);
+TEXTURE2D(_LineMap);
 TEXTURE2D(_EmissionMap);
 SAMPLER(sampler_BaseMap);
 float4 _NprHeadForward;
 float4 _NprHeadRight;
+float4 _NprHeadPosition;
 #endif

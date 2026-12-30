@@ -6,6 +6,8 @@
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiUrpLighting.hlsl"
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Character/CharacterNPRInput.hlsl"
 
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiPerObjectShadow.hlsl"
+
 // Enum values are the serialized choices in the shader properties.
 #define NPR_CUTOUT 1
 #define NPR_ALPHA 2
@@ -34,23 +36,8 @@ struct NPRVaryings
     UNITY_VERTEX_INPUT_INSTANCE_ID
     UNITY_VERTEX_OUTPUT_STEREO
 };
-float NPRChannel(float4 value, float channel)
-{
-    return value[clamp((int)round(channel), 0, 3)];
-}
-float4 NPRBase(float2 uv)
-{
-    return SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, uv);
-}
-float NPRAlpha(float4 value)
-{
-    return saturate(NPRChannel(value, _OpacityChannel) * _BaseColor.a * _Opacity);
-}
-void NPRClip(float4 value)
-{
-    if (_Surface == NPR_CUTOUT)
-        clip(NPRAlpha(value) - _Cutoff);
-}
+#include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Character/CharacterNPRSurface.hlsl"
+
 NPRVaryings NPRVertex(NPRAttributes v)
 {
     NPRVaryings o = (NPRVaryings)0;
@@ -107,6 +94,16 @@ float3 NPRDecode(float4 packed, float scale, bool specular, NPRFrame f)
     float z = sqrt(saturate(1 - dot(xy, xy)));
     return SafeNormalize(f.t * xy.x + f.b * xy.y + f.n * z);
 }
+#if defined(LOD_FADE_CROSSFADE)
+#include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/LODCrossFade.hlsl"
+#endif
+void NPRLodFade(float4 positionCS)
+{
+#if defined(LOD_FADE_CROSSFADE)
+    LODFadeCrossFade(positionCS);
+#endif
+}
+
 // ObjectOutlinePass supplies the fade end, inverse range and active flag per camera.
 float4 _TsukuyomiOutlineDistanceFadeParams;
 NPRVaryings NPRContour(NPRAttributes v)
@@ -140,8 +137,7 @@ half4 NPRContourPixel(NPRVaryings v) : SV_Target
     UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(v);
     if (v.distanceToFadeEnd <= 0)
         discard;
-    float4 t = NPRBase(v.uv);
-    NPRClip(t);
+    float4 t = NPRClippedBase(v.uv);
     float3 c = _OutlineColor.rgb * lerp(1.0.xxx, t.rgb * _BaseColor.rgb, _OutlineMix);
     return half4(TsukuyomiFoggedColor(c, v.vertexLightFog.w), 1);
 }
@@ -159,27 +155,40 @@ NPRVaryings NPRShadow(NPRAttributes v)
     o.clip = ApplyShadowClamping(TransformWorldToHClip(pos));
     return o;
 }
+void NPRDepthCoverage(NPRVaryings v)
+{
+    NPRSolidCoverage(v.uv);
+    NPRLodFade(v.clip);
+}
+
 float NPRDepthPixel(NPRVaryings v) : SV_Target
 {
     UNITY_SETUP_INSTANCE_ID(v);
-    if (_Surface >= NPR_ALPHA)
-        discard;
-    NPRClip(NPRBase(v.uv));
+    NPRDepthCoverage(v);
     return v.clip.z;
 }
-half4 NPRDepthNormalPixel(NPRVaryings v, FRONT_FACE_TYPE facing : FRONT_FACE_SEMANTIC) : SV_Target
+void NPRDepthNormalPixel(NPRVaryings v, FRONT_FACE_TYPE facing : FRONT_FACE_SEMANTIC,
+    out half4 outNormal : SV_Target0
+#if defined(_WRITE_RENDERING_LAYERS)
+    , out uint outLayers : SV_Target1
+#endif
+)
 {
     UNITY_SETUP_INSTANCE_ID(v);
-    if (_Surface >= NPR_ALPHA)
-        discard;
-    NPRClip(NPRBase(v.uv));
-    NPRFrame f = NPRBasis(v, IS_FRONT_VFACE(facing, 1, -1));
-    float3 normal = NPRDecode(SAMPLE_TEXTURE2D(_NormalMap, sampler_BaseMap, v.uv), _NormalScale, false, f);
+    UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(v);
+    NPRDepthCoverage(v);
+    float side = IS_FRONT_VFACE(facing, 1, -1);
+    NPRFrame f = NPRBasis(v, side);
+    float4 packedNormal = SAMPLE_TEXTURE2D(_NormalMap, sampler_BaseMap, v.uv);
+    float3 normal = NPRDecode(packedNormal, _NormalScale, false, f);
 #if defined(_GBUFFER_NORMALS_OCT)
     float2 oct = PackNormalOctQuadEncode(normal);
-    return half4(PackFloat2To888(saturate(oct * .5 + .5)), 0);
+    outNormal = half4(PackFloat2To888(saturate(oct * .5 + .5)), 0);
 #else
-    return half4(normal, 0);
+    outNormal = half4(normal, 0);
+#endif
+#if defined(_WRITE_RENDERING_LAYERS)
+    outLayers = EncodeMeshRenderingLayer();
 #endif
 }
 #endif

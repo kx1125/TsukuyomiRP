@@ -1,4 +1,4 @@
-// Depth normals with optional smoothness. CharacterStandard deliberately omits smoothness.
+// Depth normals with optional smoothness.
 #pragma shader_feature_local_fragment _ALPHATEST_ON
 #pragma multi_compile _ LOD_FADE_CROSSFADE
 #pragma multi_compile_fragment _ _GBUFFER_NORMALS_OCT

@@ -15,7 +15,10 @@ namespace Tsukuyomi.Rendering
         private static readonly int ShadowCountId = Shader.PropertyToID("_PerObjSceneShadowCount");
         private static readonly int ShadowMatricesId = Shader.PropertyToID("_PerObjSceneShadowMatrices");
         private static readonly int ShadowMapRectsId = Shader.PropertyToID("_PerObjSceneShadowMapRects");
+#if UNITY_EDITOR
+        // Atlas debugging only. A caster index cannot identify the receiver of a screen pixel.
         private static readonly int ShadowCasterIdsId = Shader.PropertyToID("_PerObjSceneShadowCasterIds");
+#endif
         private static readonly int ShadowMapSizeId = Shader.PropertyToID("_PerObjSceneShadowMapSize");
         private static readonly int ShadowBiasesId = Shader.PropertyToID("_PerObjShadowBiases");
         private static readonly int PerObjPcssParams0Id = Shader.PropertyToID("_PerObjShadowPcssParams0");
@@ -30,7 +33,9 @@ namespace Tsukuyomi.Rendering
         {
             internal readonly Matrix4x4[] _shadowMatrixArray = new Matrix4x4[MaxShadowCount];
             internal readonly Vector4[] _shadowMapRectArray = new Vector4[MaxShadowCount];
+#if UNITY_EDITOR
             internal readonly float[] _shadowCasterIdArray = new float[MaxShadowCount];
+#endif
             internal readonly Vector4[] _shadowBiasArray = new Vector4[MaxShadowCount];
             internal readonly Vector4[] _perObjPcssParams0 = new Vector4[MaxShadowCount];
             internal readonly Vector4[] _perObjPcssParams1 = new Vector4[MaxShadowCount];
@@ -45,6 +50,7 @@ namespace Tsukuyomi.Rendering
         private RenderTextureDescriptor _shadowMapDescriptor;
         private bool _hasShadowMapDescriptor;
         private int _tileResolution;
+        private float _filterTexels;
         private int _shadowMapSizeInTile;
 
         private readonly Action<Camera> _cancel;
@@ -67,6 +73,7 @@ namespace Tsukuyomi.Rendering
                 return false;
 
             _settings = TsukuyomiPerObjectShadowResolvedSettings.From(profile, volume);
+            _filterTexels = Mathf.Clamp(profile.PerObjectShadowFilterTexels, 0, 4);
             _pcssSettings = pcss;
             _pcssEnabled = pcss.Enabled;
 
@@ -87,6 +94,10 @@ namespace Tsukuyomi.Rendering
         internal bool Select(SliceData slices, UniversalCameraData camera, UniversalLightData lights, uint shadowLayers)
         {
             slices._casterManager.Cull(camera, lights, MaxShadowCount, _settings.ShadowLengthOffset, shadowLayers);
+#if UNITY_EDITOR
+            for (int i = 0; i < slices._casterManager.VisibleCount; i++)
+                slices._shadowCasterIdArray[i] = slices._casterManager.GetId(i);
+#endif
             SetupShadowMap(slices._casterManager.VisibleCount);
             return _hasShadowMapDescriptor;
         }
@@ -214,9 +225,12 @@ namespace Tsukuyomi.Rendering
             passData.CasterManager = slices._casterManager;
             passData.ShadowMapSizeInTile = _shadowMapSizeInTile;
             passData.TileResolution = _tileResolution;
+            passData.FilterTexels = _filterTexels;
             passData.ShadowMatrixArray = slices._shadowMatrixArray;
             passData.ShadowMapRectArray = slices._shadowMapRectArray;
+#if UNITY_EDITOR
             passData.ShadowCasterIdArray = slices._shadowCasterIdArray;
+#endif
             passData.ShadowBiasArray = slices._shadowBiasArray;
             passData.PerObjPcssParams0 = slices._perObjPcssParams0;
             passData.PerObjPcssParams1 = slices._perObjPcssParams1;
@@ -249,7 +263,6 @@ namespace Tsukuyomi.Rendering
                 DrawShadow(cmd, data, i, tilePos, viewMatrix, projectionMatrix);
                 data.ShadowMatrixArray[i] = GetShadowMatrix(data.ShadowMapSizeInTile, tilePos, viewMatrix, projectionMatrix);
                 data.ShadowMapRectArray[i] = GetShadowMapRect(data.ShadowMapSizeInTile, tilePos);
-                data.ShadowCasterIdArray[i] = data.CasterManager.GetId(i);
             }
 
             cmd.SetGlobalDepthBias(0.0f, 0.0f);
@@ -279,10 +292,13 @@ namespace Tsukuyomi.Rendering
             float invSize = 1.0f / data.AtlasSize;
 
             cmd.SetGlobalTexture(ShadowMapId, data.ShadowmapTexture);
+            cmd.SetGlobalFloat("_PerObjShadowFilterTexels", data.FilterTexels);
             cmd.SetGlobalInt(ShadowCountId, data.CasterManager.VisibleCount);
             cmd.SetGlobalMatrixArray(ShadowMatricesId, data.ShadowMatrixArray);
             cmd.SetGlobalVectorArray(ShadowMapRectsId, data.ShadowMapRectArray);
+#if UNITY_EDITOR
             cmd.SetGlobalFloatArray(ShadowCasterIdsId, data.ShadowCasterIdArray);
+#endif
             cmd.SetGlobalVectorArray(ShadowBiasesId, data.ShadowBiasArray);
             cmd.SetGlobalVector(ShadowMapSizeId, new Vector4(invSize, invSize, data.AtlasSize, data.AtlasSize));
 
@@ -360,9 +376,12 @@ namespace Tsukuyomi.Rendering
             public TsukuyomiShadowCasterManager CasterManager;
             public int ShadowMapSizeInTile;
             public int TileResolution;
+            public float FilterTexels;
             public Matrix4x4[] ShadowMatrixArray;
             public Vector4[] ShadowMapRectArray;
+#if UNITY_EDITOR
             public float[] ShadowCasterIdArray;
+#endif
             public Vector4[] ShadowBiasArray;
             public Vector4[] PerObjPcssParams0;
             public Vector4[] PerObjPcssParams1;

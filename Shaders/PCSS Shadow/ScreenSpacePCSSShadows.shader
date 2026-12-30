@@ -36,7 +36,7 @@ Shader "Hidden/Tsukuyomi/ScreenSpacePCSSShadows"
         float _TsukuyomiPcssMaxSamplingDistance;
         float _TsukuyomiPcssMinFilterSizeTexels;
 
-        #define TSUKUYOMI_MAX_PER_OBJECT_SHADOW_COUNT 16
+        #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Lighting/TsukuyomiPerObjectShadow.hlsl"
 
         #if UNITY_REVERSED_Z
             #define TSUKUYOMI_Z_OFFSET_DIRECTION 1.0
@@ -44,13 +44,6 @@ Shader "Hidden/Tsukuyomi/ScreenSpacePCSSShadows"
             #define TSUKUYOMI_Z_OFFSET_DIRECTION (-1.0)
         #endif
 
-        TEXTURE2D_SHADOW(_PerObjSceneShadowMap);
-        SAMPLER_CMP(sampler_PerObjSceneShadowMap);
-        float _TsukuyomiEnablePerObjectShadow;
-        int _PerObjSceneShadowCount;
-        float4x4 _PerObjSceneShadowMatrices[TSUKUYOMI_MAX_PER_OBJECT_SHADOW_COUNT];
-        float4 _PerObjSceneShadowMapRects[TSUKUYOMI_MAX_PER_OBJECT_SHADOW_COUNT];
-        float4 _PerObjSceneShadowMapSize;
         float4 _PerObjShadowBiases[TSUKUYOMI_MAX_PER_OBJECT_SHADOW_COUNT];
         float4 _PerObjShadowPcssParams0[TSUKUYOMI_MAX_PER_OBJECT_SHADOW_COUNT];
         float4 _PerObjShadowPcssParams1[TSUKUYOMI_MAX_PER_OBJECT_SHADOW_COUNT];
@@ -245,23 +238,6 @@ Shader "Hidden/Tsukuyomi/ScreenSpacePCSSShadows"
             return LerpWhiteTo(FilterShadow(shadowCoord, limits, filterRadius, jitter, pcfSamples), GetMainLightShadowParams().x);
         }
 
-        bool PerObjectShadowCoordInRect(float4 shadowCoord, float4 rect)
-        {
-            // Four pixels are scissored away on every side. Include the comparison footprint.
-            float2 inset = 4.5 * _PerObjSceneShadowMapSize.xy;
-            return all(shadowCoord.xy >= rect.xz + inset) && all(shadowCoord.xy <= rect.yw - inset);
-        }
-
-        float SamplePerObjectHardShadow(int shadowIndex, float4 shadowCoord)
-        {
-            float4 rect = _PerObjSceneShadowMapRects[shadowIndex];
-            if (!PerObjectShadowCoordInRect(shadowCoord, rect) || BEYOND_SHADOW_FAR(shadowCoord))
-                return 1.0;
-
-            float shadow = SAMPLE_TEXTURE2D_SHADOW(_PerObjSceneShadowMap, sampler_PerObjSceneShadowMap, shadowCoord.xyz);
-            return LerpWhiteTo(shadow, GetMainLightShadowParams().x);
-        }
-
         float PerObjectRawShadowDepth(float2 uv)
         {
             return SAMPLE_TEXTURE2D_LOD(_PerObjSceneShadowMap, sampler_LinearClamp, uv, 0).r;
@@ -360,7 +336,7 @@ Shader "Hidden/Tsukuyomi/ScreenSpacePCSSShadows"
         float SamplePerObjectPCSS(int shadowIndex, float4 shadowCoord, float2 positionCS)
         {
             float4 rect = _PerObjSceneShadowMapRects[shadowIndex];
-            if (!PerObjectShadowCoordInRect(shadowCoord, rect) || BEYOND_SHADOW_FAR(shadowCoord))
+            if (!TsukuyomiShadowCoordInRect(shadowCoord, rect) || BEYOND_SHADOW_FAR(shadowCoord))
                 return 1.0;
 
             float2 minCoord = float2(rect.x, rect.z);
@@ -390,26 +366,21 @@ Shader "Hidden/Tsukuyomi/ScreenSpacePCSSShadows"
             maxPcssOffset = min(maxPcssOffset, blockerDistance * 0.25);
             return LerpWhiteTo(FilterPerObjectPCSS(shadowCoord, samplingFilterSize, filterSize, jitter, minCoord, maxCoord, atlasScale, pcss1.y, maxPcssOffset), GetMainLightShadowParams().x);
         }
-        float SamplePerObjectScreenShadow(float3 positionWS, float2 positionCS, bool enablePcss, float penumbraMask)
+        // The scene penumbra mask does not limit the character atlas.
+        float CharacterPcssVisibility(float3 positionWS, float2 positionCS)
         {
-            if (_TsukuyomiEnablePerObjectShadow < 0.5 || _PerObjSceneShadowCount <= 0)
-                return 1.0;
-
-            float shadow = 1.0;
-            int count = min(_PerObjSceneShadowCount, TSUKUYOMI_MAX_PER_OBJECT_SHADOW_COUNT);
-            [loop]
-            for (int i = 0; i < count; ++i)
+            float visibility = 1.0;
+            if (_TsukuyomiEnablePerObjectShadow > 0.5)
             {
-                // URP applies bias in the caster pass. The receiver uses the unmodified position.
-                float4 shadowCoord = mul(_PerObjSceneShadowMatrices[i], float4(positionWS, 1.0));
-                float sample = enablePcss && penumbraMask > Eps_float()
-                    ? SamplePerObjectPCSS(i, shadowCoord, positionCS)
-                    : SamplePerObjectHardShadow(i, shadowCoord);
-                shadow = min(shadow, sample);
+                [loop] for (int i = 0; i < min(_PerObjSceneShadowCount, TSUKUYOMI_MAX_PER_OBJECT_SHADOW_COUNT); ++i)
+                {
+                    float4 coord = mul(_PerObjSceneShadowMatrices[i], float4(positionWS, 1));
+                    visibility = min(visibility, SamplePerObjectPCSS(i, coord, positionCS));
+                }
             }
-
-            return shadow;
+            return visibility;
         }
+
         float4 LoadWorldAndShadow(float2 uv, out float3 positionWS, out float4 limits, out bool valid)
         {
             float depth = SampleSceneDepth(uv);
@@ -451,8 +422,7 @@ Shader "Hidden/Tsukuyomi/ScreenSpacePCSSShadows"
                 bool valid;
                 float4 shadowCoord = LoadWorldAndShadow(uv, positionWS, limits, valid);
                 float main = BEYOND_SHADOW_FAR(shadowCoord) ? 1.0 : SampleRawMainLightShadow(shadowCoord);
-                float perObject = SamplePerObjectScreenShadow(positionWS, uv * _TsukuyomiColorAttachmentTexelSize.zw, false, 1.0);
-                shadowAttenuation += valid ? 0.25 * min(main, perObject) : 0.25;
+                shadowAttenuation += valid ? 0.25 * main : 0.25;
             }
 
             return shadowAttenuation > 1.0 - Eps_float() ? 0.0 : 1.0;
@@ -520,14 +490,16 @@ Shader "Hidden/Tsukuyomi/ScreenSpacePCSSShadows"
                     : SampleMainLightShadowWithStrength(shadowCoord);
             }
 
-            attenuation = min(attenuation, SamplePerObjectScreenShadow(positionWS, input.positionCS.xy, _TsukuyomiEnablePCSS > 0.5, penumbraMask));
+            float character = _TsukuyomiEnablePCSS > 0.5
+                ? CharacterPcssVisibility(positionWS, input.positionCS.xy)
+                : TsukuyomiSamplePerObjectShadow(positionWS);
 
 #ifdef _CONTACT_SHADOWS
             float contactShadow = 1.0 - LOAD_TEXTURE2D_X(_ContactShadowMap, input.positionCS.xy).r;
             attenuation = min(attenuation, contactShadow);
 #endif
 
-            return half4(attenuation, attenuation, attenuation, attenuation);
+            return half4(attenuation, character, 1.0, 1.0);
         }
 
         half4 ContactShadowCompositeFrag(Varyings input) : SV_Target
@@ -539,6 +511,7 @@ Shader "Hidden/Tsukuyomi/ScreenSpacePCSSShadows"
                 ? SAMPLE_TEXTURE2D_X(_TsukuyomiBaseScreenSpaceShadowmapTexture, sampler_PointClamp, uv).r
                 : 1.0;
 
+            float character = 1.0;
             float deviceDepth = SampleSceneDepth(input.texcoord.xy);
             if (deviceDepth != UNITY_RAW_FAR_CLIP_VALUE && _TsukuyomiEnablePerObjectShadow > 0.5)
             {
@@ -546,14 +519,14 @@ Shader "Hidden/Tsukuyomi/ScreenSpacePCSSShadows"
                 deviceDepth = lerp(UNITY_NEAR_CLIP_VALUE, 1.0, deviceDepth);
 #endif
                 float3 positionWS = ComputeWorldSpacePosition(input.texcoord.xy, deviceDepth, unity_MatrixInvVP);
-                attenuation = min(attenuation, SamplePerObjectScreenShadow(positionWS, input.positionCS.xy, false, 1.0));
+                character = TsukuyomiSamplePerObjectShadow(positionWS);
             }
 #ifdef _CONTACT_SHADOWS
             float contactShadow = 1.0 - LOAD_TEXTURE2D_X(_ContactShadowMap, input.positionCS.xy).r;
             attenuation = min(attenuation, contactShadow);
 #endif
 
-            return half4(attenuation, attenuation, attenuation, attenuation);
+            return half4(attenuation, character, 1.0, 1.0);
         }
 
         ENDHLSL

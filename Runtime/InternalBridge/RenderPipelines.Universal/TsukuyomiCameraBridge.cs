@@ -32,7 +32,12 @@ namespace UnityEngine.Rendering.Universal
                 camera.IsTemporalAAEnabled(), camera.IsSTPEnabled());
 
         internal static Matrix4x4 ShadowInvVP(TextureUVOrigin origin, UniversalCameraData camera)
-            => RenderingUtils.ComputeInverseViewProjectionMatrix(origin, camera);
+        {
+            // URP 17.7's centred orthographic shortcut drops the view translation in the Z row.
+            // Invert the full GPU VP so depth reconstruction agrees with the actual receiver vertex.
+            var projection = camera.GetGPUProjectionMatrix(origin == TextureUVOrigin.BottomLeft);
+            return (projection * camera.GetViewMatrix()).inverse;
+        }
 
         internal static Matrix4x4 ContactVP(TextureUVOrigin origin, UniversalCameraData camera)
         {

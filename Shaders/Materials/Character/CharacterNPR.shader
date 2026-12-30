@@ -114,6 +114,84 @@ Shader "TsukuyomiRP/Lit/Character/CharacterNPR"
         _OutlineColor ("Outline Color", Color) = (0.2,0.2,0.2,1)
         _OutlineMix ("Base Color Blend", Range(0,1)) = 0.5
         _OutlineDepth ("Depth Offset", Range(0,0.001)) = 0
+        [Header(Character Layers)]
+        [Enum(Tsukuyomi.Rendering.CharacterNPR.CharacterShadingModel)] _ShadingModel ("Shading Model", Float) = 0
+        _DiffuseOffset ("Diffuse Offset", Range(-1,1)) = 0
+
+        [NoScaleOffset] _EmotionMap ("Expression Atlas (2 x 2)", 2D) = "black" {}
+        [IntRange] _EmotionIndex ("Expression Tile", Range(0,3)) = 0
+        _EmotionBlend ("Expression Blend", Range(0,1)) = 0
+        _SDFRimColor ("Skin Rim Tint", Color) = (1,1,1,1)
+        _FaceRimOffScale ("Face Rim Scale", Range(0,4)) = 1
+        _SkinRimOffScale ("Skin Rim Scale", Range(0,4)) = 0.5
+
+        _AnisotropyDirX ("Strand Reference X", Range(-2,2)) = 0
+        _AnisotropyEdgeFade ("Strand Edge Exponent", Range(0.01,8)) = 1
+        _LineMap ("Hair Lines (R)", 2D) = "black" {}
+        [ToggleUI] _UseLineMap ("Use Line Texture", Float) = 0
+        _LineAmount ("Procedural Line Count", Range(1,1000)) = 300
+        _LineIntensity ("Line Intensity", Range(0,1)) = 0
+        _LineRange ("Line Range", Range(0,1)) = 0.9
+        _LineValue ("Line Shift", Range(0,1)) = 0.55
+        _LineSaturation ("Line Saturation", Range(0,3)) = 1
+
+        [Enum(Tsukuyomi.Rendering.CharacterPart)] _CharacterPart ("Character Part", Float) = 0
+        _HairPeakScale ("Hair Peak Multiplier", Range(0,3)) = 1
+        [ToggleUI] _WriteMotionVectors ("Write Motion Vectors", Float) = 1
+        _HairBaseTintColor ("Hair Tint at Alpha 1", Color) = (1,1,1,1)
+        _HairAddTintColor ("Hair Tint at Alpha 0", Color) = (1,1,1,1)
+        _Fsr3ReactiveScale ("FSR3 Reactive Scale", Range(0,1)) = 0
+        _Fsr3CompositionScale ("FSR3 Composition Scale", Range(0,1)) = 0
+        [Toggle(_ADD_PRECOMPUTED_VELOCITY)] _AddPrecomputedVelocity ("Precomputed Velocity", Float) = 0
+        [HideInInspector] _XRMotionVectorsPass ("XR Motion Vectors", Float) = 1
+        [HideInInspector] _DepthColorMask ("Depth Color Mask", Float) = 8
+        [NoScaleOffset] _PaletteLut ("Palette LUT",2D)="white" {}
+        _PaletteStrength ("Palette strength",Range(0,1))=0
+        _HairShadowColor ("Shadow transmission", Vector) = (.54,.36,.38,1)
+        [NoScaleOffset] _HairShadowMask ("Hair shadow mask (R)", 2D) = "white" {}
+        _HairShadowStrength ("Shadow strength", Range(0,1)) = .68
+        _HairShadowLength ("Projection length", Range(0,.15)) = .024
+        _HairShadowVertical ("Vertical projection scale", Range(-1,1)) = 1
+        _HairShadowDepth ("Maximum depth gap", Range(.001,.5)) = .145
+        [IntRange] _HairStencilBit ("Receiver stencil bit", Range(1,255)) = 4
+        _FringeOpacity ("Front opacity", Range(0,1)) = .66
+        _ScreenRimStrength ("Strength", Range(0,2)) = .68
+        _ScreenRimWidth ("Width", Range(0,.05)) = .0027
+        _ScreenRimDepth ("Depth threshold", Range(0,.5)) = .015
+        _ScreenRimSoftness ("Softness", Range(.0001,.5)) = .065
+        _ScreenRimLight ("Light influence", Range(0,1)) = 1
+        _ScreenRimFade ("Fade distance (0 disables)", Float) = 0
+        _OutlineLight ("Directional outline", Range(0,1)) = 1
+        _EyeContrast ("Iris contrast", Range(0,1)) = 1
+        _LayerRimTint ("Edge tint",Color)=(1,1,1,1)
+        [Header(Pipeline Lighting)]
+        [Enum(Off,0,Screen,1,Direct,2)] _ObjectShadowMode ("Character shadows", Float)=1
+        [Enum(Tsukuyomi.Rendering.CharacterNPR.CharacterLightingView)] _LightingView ("Pipeline debug", Float)=0
+        _ObjectShadowStrength ("Character shadow strength", Range(0,1))=.72
+        _ScreenAOStrength ("Screen AO strength", Range(0,1))=.5694
+        _LayerShadowTint ("Shadow absorption",Vector)=(.52,.5,.44,0)
+        [IntRange] _DepthRef ("Reference", Range(0,255)) = 0
+        [IntRange] _DepthReadMask ("Read Mask", Range(0,255)) = 255
+        [IntRange] _DepthWriteMask ("Write Mask", Range(0,255)) = 0
+        [Enum(UnityEngine.Rendering.CompareFunction)] _DepthComp ("Comparison", Float) = 8
+        [Enum(UnityEngine.Rendering.StencilOp)] _DepthPass ("Pass Operation", Float) = 0
+        [IntRange] _ColorRef ("Reference", Range(0,255)) = 0
+        [IntRange] _ColorReadMask ("Read Mask", Range(0,255)) = 255
+        [IntRange] _ColorWriteMask ("Write Mask", Range(0,255)) = 0
+        [Enum(UnityEngine.Rendering.CompareFunction)] _ColorComp ("Comparison", Float) = 8
+        [Enum(UnityEngine.Rendering.StencilOp)] _ColorPass ("Pass Operation", Float) = 0
+        [IntRange] _LineRef ("Reference", Range(0,255)) = 0
+        [IntRange] _LineReadMask ("Read Mask", Range(0,255)) = 255
+        [IntRange] _LineWriteMask ("Write Mask", Range(0,255)) = 0
+        [Enum(UnityEngine.Rendering.CompareFunction)] _LineComp ("Comparison", Float) = 8
+        [Enum(UnityEngine.Rendering.StencilOp)] _LinePass ("Pass Operation", Float) = 0
+        [IntRange] _FringeRef ("Reference", Range(0,255)) = 2
+        [IntRange] _FringeReadMask ("Read Mask", Range(0,255)) = 2
+        [IntRange] _FringeWriteMask ("Write Mask", Range(0,255)) = 0
+        [Enum(UnityEngine.Rendering.CompareFunction)] _FringeComp ("Comparison", Float) = 3
+        [Enum(UnityEngine.Rendering.StencilOp)] _FringePass ("Pass Operation", Float) = 0
+        [Enum(UnityEngine.Rendering.BlendMode)] _VeilSrc ("Source Blend", Float) = 5
+        [Enum(UnityEngine.Rendering.BlendMode)] _VeilDst ("Destination Blend", Float) = 10
     }
     SubShader
     {
@@ -121,19 +199,52 @@ Shader "TsukuyomiRP/Lit/Character/CharacterNPR"
         Cull [_Cull]
         HLSLINCLUDE
         #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Character/CharacterNPRCommon.hlsl"
+        #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Character/TsukuyomiCharacter.hlsl"
+        TEXTURE2D(_PaletteLut);
+
+        float ObjectVisibility(float3 positionWS, float2 uv, bool direct)
+        {
+            if (_ObjectShadowMode < .5 || _TsukuyomiEnablePerObjectShadow < .5) return 1;
+            if (_ObjectShadowMode < 1.5 && !direct) return TsukuyomiScreenShadowRG(uv).g;
+            return TsukuyomiSamplePerObjectShadow(positionWS);
+        }
+
+        float3 ObjectTransmission(float visibility)
+        {
+            return saturate(1 - _LayerShadowTint.rgb * ((1 - visibility) * _ObjectShadowStrength));
+        }
         ENDHLSL
+
         Pass
         {
             Name "Contour"
-            // Draw after opaque depth priming, outside URP's ZTest Equal override.
             Tags { "LightMode"="ObjectOutline" }
             Cull Front ZWrite Off
+            Stencil
+            {
+                Ref [_LineRef]
+                ReadMask [_LineReadMask]
+                WriteMask [_LineWriteMask]
+                Comp [_LineComp]
+                Pass [_LinePass]
+            }
             HLSLPROGRAM
             #pragma target 4.5
             #pragma vertex NPRContour
-            #pragma fragment NPRContourPixel
+            #pragma fragment LayeredContour
             #pragma multi_compile_instancing
             #pragma multi_compile_fog
+
+            half4 LayeredContour(NPRVaryings v):SV_Target
+            {
+                if (!NPRUsesCharacterLayers())
+                    return NPRContourPixel(v);
+                if (_LightingView > 0) discard;
+                half4 c = NPRContourPixel(v);
+                float nl = saturate(dot(normalize(-v.normalWS), _MainLightPosition.xyz));
+                c.rgb *= lerp(1, .83 + .76 * nl, _OutlineLight);
+                return c;
+            }
             ENDHLSL
         }
         Pass
@@ -142,20 +253,24 @@ Shader "TsukuyomiRP/Lit/Character/CharacterNPR"
             Tags { "LightMode"="UniversalForwardOnly" }
             Blend [_SrcBlend] [_DstBlend], [_SrcBlendAlpha] [_DstBlendAlpha]
             ZWrite [_ZWrite]
+            Stencil
+            {
+                Ref [_ColorRef]
+                ReadMask [_ColorReadMask]
+                WriteMask [_ColorWriteMask]
+                Comp [_ColorComp]
+                Pass [_ColorPass]
+            }
             HLSLPROGRAM
             #pragma target 4.5
             #pragma vertex NPRVertex
-            #pragma fragment NPRFragment
-            #pragma multi_compile_instancing
-            #pragma multi_compile_fog
-            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
-            #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
-            #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
-            #pragma multi_compile_fragment _ _SHADOWS_SOFT
-            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
-            #pragma multi_compile_fragment _ _LIGHT_COOKIES
-            #pragma multi_compile _ _LIGHT_LAYERS
+            #pragma fragment NPRForward
+            // Keep LOD in both stages. Instanced cross-fade changes Unity's per-draw array layout.
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RenderingLayers.hlsl"
+            #include_with_pragmas "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Character/CharacterNPRVariants.hlsl"
+            #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
             #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Character/CharacterNPRLighting.hlsl"
+            #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Character/LayeredLighting.hlsl"
             ENDHLSL
         }
         Pass
@@ -167,6 +282,7 @@ Shader "TsukuyomiRP/Lit/Character/CharacterNPR"
             #pragma target 4.5
             #pragma vertex NPRShadow
             #pragma fragment NPRDepthPixel
+            #pragma multi_compile _ LOD_FADE_CROSSFADE
             #pragma multi_compile_vertex _ _CASTING_PUNCTUAL_LIGHT_SHADOW
             #pragma multi_compile_instancing
             ENDHLSL
@@ -175,11 +291,20 @@ Shader "TsukuyomiRP/Lit/Character/CharacterNPR"
         {
             Name "DepthOnly"
             Tags { "LightMode"="DepthOnly" }
-            ZWrite On ColorMask R
+            ZWrite On ColorMask [_DepthColorMask]
+            Stencil
+            {
+                Ref [_DepthRef]
+                ReadMask [_DepthReadMask]
+                WriteMask [_DepthWriteMask]
+                Comp [_DepthComp]
+                Pass [_DepthPass]
+            }
             HLSLPROGRAM
             #pragma target 4.5
             #pragma vertex NPRVertex
             #pragma fragment NPRDepthPixel
+            #pragma multi_compile _ LOD_FADE_CROSSFADE
             #pragma multi_compile_instancing
             ENDHLSL
         }
@@ -188,12 +313,136 @@ Shader "TsukuyomiRP/Lit/Character/CharacterNPR"
             Name "DepthNormalsOnly"
             Tags { "LightMode"="DepthNormalsOnly" }
             ZWrite On
+            Stencil
+            {
+                Ref [_DepthRef]
+                ReadMask [_DepthReadMask]
+                WriteMask [_DepthWriteMask]
+                Comp [_DepthComp]
+                Pass [_DepthPass]
+            }
             HLSLPROGRAM
             #pragma target 4.5
             #pragma vertex NPRVertex
             #pragma fragment NPRDepthNormalPixel
+            #pragma multi_compile _ LOD_FADE_CROSSFADE
+            #pragma instancing_options renderinglayer
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RenderingLayers.hlsl"
             #pragma multi_compile_instancing
             #pragma multi_compile_fragment _ _GBUFFER_NORMALS_OCT
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "Hair shadow"
+            Tags { "LightMode"="TsukuyomiHairShadow" }
+            ZTest LEqual ZWrite Off ColorMask RGB
+            Blend DstColor Zero
+            Stencil
+            {
+                Ref [_HairStencilBit]
+                ReadMask [_HairStencilBit]
+                WriteMask [_HairStencilBit]
+                Comp Equal
+                Pass Zero
+            }
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex ProjectHair
+            #pragma fragment HairProjection
+            #pragma multi_compile _ LOD_FADE_CROSSFADE
+            #pragma multi_compile_instancing
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "Fringe"
+            Tags { "LightMode"="TsukuyomiCharacterFringe" }
+            Cull Back ZWrite Off ZTest LEqual
+            Blend [_VeilSrc] [_VeilDst], Zero One
+            Stencil
+            {
+                Ref [_FringeRef]
+                ReadMask [_FringeReadMask]
+                WriteMask [_FringeWriteMask]
+                Comp [_FringeComp]
+                Pass [_FringePass]
+            }
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex NPRVertex
+            #pragma fragment HairOverEyes
+            #include_with_pragmas "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Character/CharacterNPRVariants.hlsl"
+            #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/Character/CharacterNPRLighting.hlsl"
+            half4 HairOverEyes(NPRVaryings v, FRONT_FACE_TYPE side : FRONT_FACE_SEMANTIC):SV_Target
+            {
+                UNITY_SETUP_INSTANCE_ID(v);
+                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(v);
+                if (_LightingView > 0 || _CharacterPart != TS_PART_HAIR || _FringeOpacity <= 0) discard;
+                NPRLodFade(v.clip);
+                float3 transmission;
+                half4 col = NPRFragment(v, side, true, transmission);
+                col.rgb *= transmission;
+                float3 eye=GetWorldSpaceNormalizeViewDir(v.positionWS);
+                float faceOn=smoothstep(.32,.88,dot(eye,_NprHeadForward.xyz));
+                col.a=lerp(1,_FringeOpacity,faceOn)*NPRBase(v.uv).a;
+                return col;
+            }
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "Fsr3Mask"
+            Tags { "LightMode"="TsukuyomiFsr3Mask" }
+            Blend One One
+            BlendOp Max
+            ZWrite Off
+            ZTest LEqual
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex TsukuyomiFsr3MaskVertex
+            #pragma fragment TsukuyomiFsr3MaskFragment
+            #pragma multi_compile_instancing
+            half NPRMaskCoverage(float2 uv)
+            {
+                return NPRAlpha(NPRClippedBase(uv));
+            }
+            #define TSUKUYOMI_FSR3_COVERAGE NPRMaskCoverage
+            #include "Packages/tsukuyomi.render-pipelines.universal/Shaders/Materials/Shared/Passes/Fsr3MaskPass.hlsl"
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "Meta"
+            Tags { "LightMode"="Meta" }
+            Cull Off
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex UniversalVertexMeta
+            #pragma fragment NPRMetaFragment
+            #pragma shader_feature EDITOR_VISUALIZATION
+            #include "Packages/tsukuyomi.render-pipelines.universal/Shaders/Materials/Character/Passes/CharacterNPRMetaPass.hlsl"
+            ENDHLSL
+        }
+        Pass
+        {
+            Name "MotionVectors"
+            Tags { "LightMode"="MotionVectors" }
+            ColorMask RG
+            HLSLPROGRAM
+            #pragma multi_compile _ LOD_FADE_CROSSFADE
+            #pragma shader_feature_local_vertex _ADD_PRECOMPUTED_VELOCITY
+            // URP needs the alpha test hook to pass UVs for our uniform-driven cutouts.
+            #define _ALPHATEST_ON 1
+            half4 SampleBaseMap(float2 uv)
+            {
+                NPRSolidCoverage(uv);
+                return 1;
+            }
+            // The common coverage function has already applied channel, opacity and tint.
+            #define _Cutoff -1.0
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/Shaders/Utils/ObjectMotionVectors.hlsl"
             ENDHLSL
         }
     }

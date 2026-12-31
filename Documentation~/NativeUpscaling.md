@@ -1,9 +1,9 @@
 # 原生超分开发说明
 
-`main` 分支支持 Unity 6.7 及以上版本。安装主包 `0.4.0` 时，请在 Unity Package Manager 中使用以下 Git URL。仍需使用旧系列 0.4.0 的项目请指定 `legacy/v0.4.0`。
+`main` 分支支持 Unity 6.7 及以上版本。安装主包 `0.6.0` 时，请在 Unity Package Manager 中使用以下 Git URL。仍需使用旧系列 0.4.0 的项目请指定 `legacy/v0.4.0`。
 
 ```text
-https://github.com/kx1125/TsukuyomiRP.git#v0.4.0
+https://github.com/kx1125/TsukuyomiRP.git#v0.6.0
 ```
 
 验证环境为 Unity 6000.7.0f1、URP 和 Core RP 17.7.0。使用更高版本的编辑器时，请选用与其匹配的 URP 和 Core RP。仍使用 Unity 6.7 之前版本的项目应保留兼容的包标签。迁移到当前系列时，请重新创建 URP 资产和超分选项。

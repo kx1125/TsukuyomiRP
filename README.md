@@ -10,22 +10,24 @@ The `main` branch supports **Unity 6.7 and later** (minimum Editor version `6000
 
 | Release | Tested Editor | Tested packages | Test environment |
 | --- | --- | --- | --- |
-| [v0.4.0](CHANGELOG.md) | Unity 6000.7.0f1 | URP and Core 17.7.0 | Windows Editor, D3D12, Forward+, RTX 4090 |
+| [v0.6.0](CHANGELOG.md) | Unity 6000.7.0f1 | URP and Core 17.7.0 | Windows Editor, D3D12, Forward+, RTX 4090 |
 
-Use `v0.4.0` for Unity 6.7 and later. If your project depends on the November 2026 release of 0.4.0, pin `legacy/v0.4.0` to keep that version.
+Use `v0.6.0` for Unity 6.7 and later. If your project depends on the November 2026 release of 0.4.0, pin `legacy/v0.4.0` to keep that version.
 
 Projects on earlier Unity versions should keep their compatible package tag. When upgrading to this series, recreate the upscaling settings. Unity does not migrate them automatically.
 
-**New in 0.4.0.** The [material shader guide](Documentation~/MaterialValidation.md) covers the new file layout, shared lighting code and keyword groups. Existing materials keep their shader names and asset GUIDs. CharacterNPR adds URP lighting and outlines. The [sky and time of day](#sky-and-time-of-day) features introduced in 0.3.0 remain optional.
+**New in 0.6.0.** Choose [Surface Cache GI](Documentation~/NativeRendering.md#surface-cache-gi) for indirect light from outside the camera view, or [Screen Space GI](Documentation~/NativeRendering.md#screen-space-gi) for indirect light from visible surfaces. Four optional Volume profiles tune Unity's surface cache. SSGI adds depth-aware HDR history, Sobol sampling and motion-aware denoising. Both work with the built-in URP package.
+
+**Introduced in 0.4.0.** The [material shader guide](Documentation~/MaterialValidation.md) covers the new file layout, shared lighting code and keyword groups. Existing materials keep their shader names and asset GUIDs. CharacterNPR adds URP lighting and outlines. The [sky and time of day](#sky-and-time-of-day) features introduced in 0.3.0 remain optional.
 
 **Rendering guides.** The [native rendering guide](Documentation~/NativeRendering.md) covers SSR, native SSAO and GTAO, Fixed Exposure, AgX and Bloom. The [shadow guide](Documentation~/ShadowValidation.md) covers per-object atlas settings, native shadow ownership, PCSS gradients and contact filtering. The [lighting and reflection guide](Documentation~/LightingAndReflections.md) covers fog lights, loaded APV data, automatic planar receivers, transparent water and mirror lighting limits. The [character and toon guide](Documentation~/CharacterAndToon.md) covers face anchors, hair textures, skin diffusion and environment light bands. See [first-person views and particle decals](Documentation~/FirstPersonAndDecals.md) for custom culling, depth, FSR3 masks and Shuriken setup.
 
 ## Install
 
-Install Git and Git LFS before opening Unity. In **Window > Package Management > Package Manager**, select **Install package from git URL** and paste the following URL.
+Install Git and Git LFS before opening Unity. The Git URLs below require the published tag. For a local checkout, install the root `package.json` from disk. In **Window > Package Management > Package Manager**, select **Install package from git URL** and paste the following URL.
 
 ```text
-https://github.com/kx1125/TsukuyomiRP.git#v0.4.0
+https://github.com/kx1125/TsukuyomiRP.git#v0.6.0
 ```
 
 For a version-controlled project, merge this dependency into `Packages/manifest.json` and keep the other entries.
@@ -33,12 +35,12 @@ For a version-controlled project, merge this dependency into `Packages/manifest.
 ```json
 {
   "dependencies": {
-    "tsukuyomi.render-pipelines.universal": "https://github.com/kx1125/TsukuyomiRP.git#v0.4.0"
+    "tsukuyomi.render-pipelines.universal": "https://github.com/kx1125/TsukuyomiRP.git#v0.6.0"
   }
 }
 ```
 
-For a local installation, check out `v0.4.0`, run `git lfs pull` and install the root `package.json` from disk.
+For a local installation, check out `v0.6.0` and run `git lfs pull` before opening the sample.
 
 ## Set up a renderer
 
@@ -138,7 +140,7 @@ The core package uses Unity's GPU modules. Dual masks require the separate `tsuk
 ## Validation and known issues
 
 - On Unity 6000.7.0f1 with D3D12, the cleanup passed three PlayMode tests and preserved all 37 reference images. After the shader fixes, 107 EditMode checks passed, including diagnostic probes. All 14 GTAO reference images still matched. Two 4K scenes also passed a Play Mode smoke test.
-- Half-resolution GTAO currently ignores the intensity setting. Use full-resolution GTAO when adjusting intensity. Some SSGI lighting configurations use the ambient probe regardless of Ray Miss.
+- Half-resolution GTAO currently ignores the intensity setting. Use full-resolution GTAO when adjusting intensity.
 - Custom passes should tolerate repeated `Deactivate` calls when skipped or when preparation fails. Check required resource handles before recording dependent work.
 - Earlier upscaling tests skipped FSR4 quality checks on unsupported hardware.
 - With both GPU modules installed, the test camera selected DLSS 4. With only AMD it selected FSR3. With neither module it selected STP. Always check capabilities on the target device.

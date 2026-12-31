@@ -6,6 +6,8 @@ namespace UnityEditor.Rendering.Tsukuyomi
     internal sealed class TsukuyomiScreenSpaceGlobalIlluminationVolumeEditor : VolumeComponentEditor
     {
         private SerializedDataParameter _enable;
+        private SerializedDataParameter _recoverSurfaceHistory;
+        private SerializedDataParameter _skipOccludedCells;
         private SerializedDataParameter _debugOutput;
         private SerializedDataParameter _halfResolution;
         private SerializedDataParameter _depthBufferThickness;
@@ -21,6 +23,8 @@ namespace UnityEditor.Rendering.Tsukuyomi
         {
             var fetcher = new PropertyFetcher<TsukuyomiScreenSpaceGlobalIlluminationVolume>(serializedObject);
             _enable = Unpack(fetcher.Find(x => x.enable));
+            _recoverSurfaceHistory = Unpack(fetcher.Find(x => x.recoverSurfaceHistory));
+            _skipOccludedCells = Unpack(fetcher.Find(x => x.skipOccludedCells));
             _debugOutput = Unpack(fetcher.Find(x => x.debugOutput));
             _halfResolution = Unpack(fetcher.Find(x => x.halfResolution));
             _depthBufferThickness = Unpack(fetcher.Find(x => x.depthBufferThickness));
@@ -39,12 +43,16 @@ namespace UnityEditor.Rendering.Tsukuyomi
             DrawSection("General");
             PropertyField(_enable, EditorGUIUtility.TrTextContent(
                 "Enable",
-                "Enables Tsukuyomi screen-space global illumination for this camera."));
+                "Captures HDR color and depth after the sky pass and limits each ray to HSV value 10. Other supported cameras use raw camera history."));
             PropertyField(_debugOutput, EditorGUIUtility.TrTextContent(
                 "Debug Output",
                 "Displays the final denoised and upsampled SSGI signal full screen without writing it into color history."));
 
             DrawSection("Tracing");
+            PropertyField(_recoverSurfaceHistory, EditorGUIUtility.TrTextContent(
+                "Recover Surface History", "Depth Aware HDR only. Check neighboring history texels for the expected surface at rejected reprojected hits."));
+            PropertyField(_skipOccludedCells, EditorGUIUtility.TrTextContent(
+                "Skip Occluded Cells", "Depth Aware HDR only. Advance past fully covered 2x2 regions when the ray stays behind all four depth slabs."));
             PropertyField(_halfResolution, EditorGUIUtility.TrTextContent(
                 "Half Resolution",
                 "Traces at half width and height, then performs a depth-aware upsample."));
@@ -64,7 +72,7 @@ namespace UnityEditor.Rendering.Tsukuyomi
             DrawSection("Denoising");
             PropertyField(_denoise, EditorGUIUtility.TrTextContent(
                 "Denoise",
-                "Enables temporal accumulation, history validation, and spatial bilateral filtering."));
+                "Enables history validation, temporal reconstruction and adaptive spatial filtering."));
             PropertyField(_denoiserRadius, EditorGUIUtility.TrTextContent(
                 "Denoiser Radius",
                 "Controls the spatial filter footprint."));

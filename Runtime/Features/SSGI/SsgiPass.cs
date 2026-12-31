@@ -7,14 +7,22 @@ using UnityEngine.Rendering.Universal;
 
 namespace Tsukuyomi.Rendering
 {
+    public enum TsukuyomiSsgiSampling
+    {
+        ScrambledSobol = 1,
+        AdaptiveSobol = 2
+    }
+
     [Serializable, InjectionPoint(InjectionPoint.BeforeOpaque)]
-    [UnityEngine.Scripting.APIUpdating.MovedFrom(true, "Tsukuyomi.Rendering", "Tsukuyomi.Rendering", "SsgiPlugin")]
     public sealed class SsgiPass : RenderPassDefinition
     {
         public SsgiPass() => InjectionPoint = InjectionPoint.BeforeOpaque;
         public override string Name => "Ssgi";
 
         public bool SsgiHalfResolution = true;
+
+        [Tooltip("Scrambled Sobol uses one direction per receiver. Adaptive adds a second direction for unstable samples with valid history.")]
+        public TsukuyomiSsgiSampling SsgiSampling = TsukuyomiSsgiSampling.ScrambledSobol;
 
         [Range(0.0f, 0.5f)]
         public float SsgiDepthBufferThickness = 0.1f;
@@ -38,23 +46,33 @@ namespace Tsukuyomi.Rendering
         public override IRenderPassRuntime CreateRuntime() => new TsukuyomiScreenSpaceGlobalIlluminationPass(this);
     }
 
-    [System.Serializable]
+    // Only shader identifiers and the profiling sampler are shared. Camera histories belong to the pass instance.
+    [Serializable, Unity.Scripting.LifecycleManagement.NoAutoStaticsCleanup]
     internal sealed class TsukuyomiScreenSpaceGlobalIlluminationPass : UnsafePass
     {
         private readonly SsgiPass _defaults;
         private readonly TsukuyomiScreenSpaceGlobalIlluminationRestorePass _restore = new();
         private readonly TsukuyomiScreenSpaceGlobalIlluminationDebugPass _debug;
         private bool _prepared;
+        private bool _paired;
+        private readonly TsukuyomiSsgiCapturePass _afterSky = new();
+
         public TsukuyomiScreenSpaceGlobalIlluminationPass(SsgiPass settings)
-        { _defaults = settings; _debug = new TsukuyomiScreenSpaceGlobalIlluminationDebugPass(() => _prepared && DebugOutput); }
+        {
+            _defaults = settings;
+            _debug = new TsukuyomiScreenSpaceGlobalIlluminationDebugPass(() => _prepared && _settings.DebugOutput);
+        }
+
         public override void Build(PassPlanBuilder plan)
         {
             var main = plan.Add(this, RenderPassEvent.AfterRenderingPrePasses + 4, () => _prepared);
             DepthPyramidDependency.Require(plan, main);
+            plan.After(plan.Add(_afterSky, RenderPassEvent.AfterRenderingSkybox + 1,
+                () => _prepared && _paired), main);
             plan.After(plan.Add(_restore, RenderPassEvent.BeforeRenderingTransparents, () => _prepared), main);
             plan.After(plan.Add(_debug, RenderPassEvent.BeforeRenderingPostProcessing, () => _debug.Prepared), main);
         }
-        public override void Initialize() => InitializeKeyword();
+
         public override void PrepareRecording(in PassCameraContext context, ref RenderingData data)
         {
             _prepared = context.AllowsPostProcessing && !context.Deferred
@@ -62,21 +80,30 @@ namespace Tsukuyomi.Rendering
             if (!_prepared)
                 ClearGlobals();
         }
-        public override void Deactivate(Camera camera) { _prepared = false; ClearGlobals(); }
-        public override void ReleaseCamera(Camera camera) => ReleaseHistory(camera);
-        public override void Dispose() => ReleaseHistories();
+
+        public override void Deactivate(Camera camera)
+        {
+            _prepared = false;
+            ClearGlobals();
+        }
 
         private readonly object _historyOwner = new();
         private readonly System.Collections.Generic.Dictionary<Camera, TsukuyomiScreenSpaceGlobalIlluminationHistory> _ownedHistories = new();
-        internal void ReleaseHistory(Camera camera)
+
+        public override void ReleaseCamera(Camera camera)
         {
-            if (!ReferenceEquals(camera, null) && _ownedHistories.Remove(camera, out var history)) history.ReleaseOwner(_historyOwner);
+            if (!ReferenceEquals(camera, null) && _ownedHistories.Remove(camera, out var history))
+                history.ReleaseOwner(_historyOwner);
         }
-        internal void ReleaseHistories()
+
+        public override void Dispose()
         {
-            foreach (var history in _ownedHistories.Values) history.ReleaseOwner(_historyOwner);
+            foreach (var history in _ownedHistories.Values)
+                history.ReleaseOwner(_historyOwner);
+
             _ownedHistories.Clear();
         }
+
         private const int TileSize = 8;
         private const string KeywordName = "_TSUKUYOMI_SCREEN_SPACE_GLOBAL_ILLUMINATION";
 
@@ -86,6 +113,8 @@ namespace Tsukuyomi.Rendering
         private static readonly int DepthPyramidId = Shader.PropertyToID("_DepthPyramid");
         private static readonly int DepthPyramidMipLevelOffsetsId = Shader.PropertyToID("_DepthPyramidMipLevelOffsets");
         private static readonly int HistoryColorTextureId = Shader.PropertyToID("_HistoryColorTexture");
+        private static readonly int RecoverSurfaceHistoryId = Shader.PropertyToID("_SsgiRecoverSurfaceHistory");
+        private static readonly int SkipOccludedCellsId = Shader.PropertyToID("_SsgiSkipOccludedCells");
         private static readonly int HistoryColorHalfTextureId = Shader.PropertyToID("_HistoryColorHalfTexture");
         private static readonly int HistoryColorHalfTextureRwId = Shader.PropertyToID("_HistoryColorHalfTextureRW");
         private static readonly int HistoryDepthTextureId = Shader.PropertyToID("_HistoryDepthTexture");
@@ -106,6 +135,12 @@ namespace Tsukuyomi.Rendering
         private static readonly int SignalResolutionId = Shader.PropertyToID("_SignalResolution");
         private static readonly int ViewProjectionId = Shader.PropertyToID("_SsgiViewProjection");
         private static readonly int InverseViewProjectionId = Shader.PropertyToID("_SsgiInverseViewProjection");
+        private static readonly int FilteredInputId = Shader.PropertyToID("_SsgiFilteredInput");
+        private static readonly int TurnSourceId = Shader.PropertyToID("_SsgiTurnSource");
+        private static readonly int TurnOutputId = Shader.PropertyToID("_SsgiTurnOutput");
+        private static readonly int TurnProjectionId = Shader.PropertyToID("_SsgiTurnFromCurrent");
+        private static readonly int TurnExposureId = Shader.PropertyToID("_SsgiTurnExposure");
+        private static readonly int PreviousClipId = Shader.PropertyToID("_SsgiPreviousClipFromCurrent");
         private static readonly int PreviousInverseViewProjectionId = Shader.PropertyToID("_SsgiPreviousInverseViewProjection");
         private static readonly int JitterDeltaId = Shader.PropertyToID("_SsgiJitterDelta");
         private static readonly int AmbientProbeDataId = Shader.PropertyToID("_SsgiAmbientProbeData");
@@ -116,6 +151,8 @@ namespace Tsukuyomi.Rendering
         private static readonly int IndirectDiffuseFrameIndexId = Shader.PropertyToID("_IndirectDiffuseFrameIndex");
         private static readonly int EnableProbeVolumesId = Shader.PropertyToID("_SsgiEnableProbeVolumes");
         private static readonly int HistoryExposureId = Shader.PropertyToID("_TsukuyomiHistoryExposure");
+        private static readonly int SourceHistoryValidId = Shader.PropertyToID("_SsgiSourceHistoryValid");
+        private static readonly int PreExposureId = Shader.PropertyToID("_SsgiPreExposure");
         private static readonly int HistoryValidId = Shader.PropertyToID("_HistoryValid");
         private static readonly int DenoiserRadiusId = Shader.PropertyToID("_DenoiserRadius");
         private static readonly int GlobalTextureId = Shader.PropertyToID("_TsukuyomiScreenSpaceGlobalIlluminationTexture");
@@ -133,7 +170,6 @@ namespace Tsukuyomi.Rendering
         public TextureSlot motionVectors = TextureSlot.Read("Motion Vectors", BuiltinTexture.MotionVectorColor);
 
         private static readonly ProfilingSampler _profilingSampler = new("Tsukuyomi Screen Space Global Illumination");
-        private SsgiPass _profile;
         private TsukuyomiScreenSpaceGlobalIlluminationResolvedSettings _settings;
         private ComputeShader _traceCompute;
         private ComputeShader _temporalCompute;
@@ -141,11 +177,12 @@ namespace Tsukuyomi.Rendering
         private ComputeShader _upsampleCompute;
         private int _downsampleHistoryKernel = -1;
         private int _traceKernel = -1;
-        private int _traceHalfKernel = -1;
         private int _reprojectKernel = -1;
-        private int _reprojectHalfKernel = -1;
         private int _copyNormalsKernel = -1;
         private int _validateHistoryKernel = -1;
+        private static readonly int PairedInputId = Shader.PropertyToID("_SsgiPairedInput");
+        private static readonly int PreviousSignalId = Shader.PropertyToID("_SsgiPreviousSignal");
+        private static readonly int RefineId = Shader.PropertyToID("_SsgiRefine");
         private int _temporalKernel = -1;
         private int _spatialKernel = -1;
         private int _upsampleKernel = -1;
@@ -159,9 +196,8 @@ namespace Tsukuyomi.Rendering
 
         public override string Name => "Screen Space Global Illumination";
         internal static GlobalKeyword GlobalKeyword => s_GlobalKeyword;
-        internal bool DebugOutput => _settings.DebugOutput;
 
-        internal static void InitializeKeyword()
+        public override void Initialize()
         {
             if (s_KeywordInitialized)
                 return;
@@ -169,7 +205,7 @@ namespace Tsukuyomi.Rendering
             s_KeywordInitialized = true;
         }
 
-        internal static void ClearGlobals()
+        private static void ClearGlobals()
         {
             Shader.DisableKeyword(KeywordName);
             Shader.SetGlobalTexture(GlobalTextureId, Texture2D.blackTexture);
@@ -180,7 +216,6 @@ namespace Tsukuyomi.Rendering
             TsukuyomiScreenSpaceGlobalIlluminationVolume volume,
             ref RenderingData renderingData)
         {
-            _profile = profile;
             if (profile == null || !SystemInfo.supportsComputeShaders || !IsSupportedCamera(ref renderingData))
                 return false;
 
@@ -203,24 +238,42 @@ namespace Tsukuyomi.Rendering
 
             _downsampleHistoryKernel = _traceCompute.FindKernel("DownsampleHistoryColor");
             _traceKernel = _traceCompute.FindKernel("TraceGlobalIllumination");
-            _traceHalfKernel = _traceCompute.FindKernel("TraceGlobalIlluminationHalf");
             _reprojectKernel = _traceCompute.FindKernel("ReprojectGlobalIllumination");
-            _reprojectHalfKernel = _traceCompute.FindKernel("ReprojectGlobalIlluminationHalf");
             _copyNormalsKernel = _temporalCompute.FindKernel("CopyNormals");
             _validateHistoryKernel = _temporalCompute.FindKernel("ValidateHistory");
-            _temporalKernel = _temporalCompute.FindKernel("TemporalAccumulation");
+            _temporalKernel = _temporalCompute.FindKernel("ReconstructDiffuse");
             _spatialKernel = _denoiserCompute.FindKernel("SpatialDenoise");
             _upsampleKernel = _upsampleCompute.FindKernel("BilateralUpsample");
 
-            renderingData.cameraData.historyManager?.RequestAccess<RawColorHistory>();
+            _paired = CanCapturePairedHistory(ref renderingData);
+            if (!_paired)
+                renderingData.cameraData.historyManager?.RequestAccess<RawColorHistory>();
             renderingData.cameraData.historyManager?.RequestAccess<RawDepthHistory>();
             renderingData.cameraData.historyManager?.RequestAccess<TsukuyomiScreenSpaceGlobalIlluminationHistory>();
             return KernelsAreValid();
         }
 
+        private static bool CanCapturePairedHistory(ref RenderingData data)
+        {
+            var camera = data.cameraData;
+            var desc = camera.cameraTargetDescriptor;
+            if (camera.renderType != CameraRenderType.Base || desc.useDynamicScale || desc.msaaSamples != 1 ||
+                desc.dimension != TextureDimension.Tex2D || desc.volumeDepth != 1 || camera.camera.allowDynamicResolution ||
+                QualitySettings.activeColorSpace != ColorSpace.Linear ||
+                (camera.camera.TryGetComponent<UniversalAdditionalCameraData>(out var extra) && extra.cameraStack?.Count > 0))
+                return false;
+
+            if (camera.camera.orthographic || camera.camera.clearFlags != CameraClearFlags.Skybox ||
+                (RenderSettings.skybox == null && (!camera.camera.TryGetComponent<Skybox>(out var sky) || !sky.enabled || sky.material == null)) ||
+                !SystemInfo.IsFormatSupported(GraphicsFormat.R16G16B16A16_SFloat, GraphicsFormatUsage.LoadStore))
+                return false;
+            return desc.graphicsFormat == GraphicsFormat.B10G11R11_UFloatPack32 ||
+                   desc.graphicsFormat == GraphicsFormat.R16G16B16A16_SFloat;
+        }
+
         public override bool IsActive(in FrameContext frame)
         {
-            return base.IsActive(frame) && _profile != null && _settings.IsActive && KernelsAreValid();
+            return base.IsActive(frame) && _prepared && _settings.IsActive && KernelsAreValid();
         }
 
         private sealed class RenderData
@@ -232,14 +285,22 @@ namespace Tsukuyomi.Rendering
             public BufferHandle DepthPyramidOffsets;
             public Matrix4x4 ViewProjection;
             public Matrix4x4 InverseViewProjection;
+            public bool SourceHistoryValid;
+            public float PreExposure;
             public bool HistoryValid;
             public float HistoryExposure;
+            public Matrix4x4 PreviousClipFromCurrent;
             public Matrix4x4 PreviousInverseViewProjection;
             public Vector2 JitterDeltaUv;
             public TextureHandle HistoryColor;
             public TextureHandle HistoryDepth;
             public TextureHandle PreviousNormalHistory;
             public TextureHandle CurrentNormalHistory;
+            public TextureHandle TurnSnapshot;
+            public Matrix4x4 TurnFromCurrent;
+            public float TurnExposure;
+            public bool SaveTurn;
+            public int TurnKernel;
             public TextureHandle PreviousGi0;
             public TextureHandle CurrentGi0;
             public TextureHandle PreviousGi1;
@@ -257,6 +318,7 @@ namespace Tsukuyomi.Rendering
             public ComputeShader TemporalCompute;
             public ComputeShader DenoiserCompute;
             public ComputeShader UpsampleCompute;
+            public bool DepthAwareColor;
             public int DownsampleHistoryKernel;
             public int TraceKernel;
             public int ReprojectKernel;
@@ -318,7 +380,6 @@ namespace Tsukuyomi.Rendering
             passData.InverseViewProjection = viewProjection.inverse;
             Vector2 currentJitterUv = temporal.JitterUv;
             UniversalCameraHistory historyManager = context.CameraData.historyManager;
-            RawColorHistory rawColorHistory = historyManager.GetHistoryForRead<RawColorHistory>();
             RawDepthHistory rawDepthHistory = historyManager.GetHistoryForRead<RawDepthHistory>();
             TsukuyomiScreenSpaceGlobalIlluminationHistory ssgiHistory =
                 historyManager.GetHistoryForWrite<TsukuyomiScreenSpaceGlobalIlluminationHistory>();
@@ -327,7 +388,6 @@ namespace Tsukuyomi.Rendering
             ssgiHistory.BindOwner(_historyOwner);
             _ownedHistories[context.CameraData.camera] = ssgiHistory;
 
-            RTHandle previousRawColor = rawColorHistory?.GetPreviousTexture();
             RTHandle previousRawDepth = rawDepthHistory?.GetPreviousTexture();
             bool historyValid = ssgiHistory.Update(
                 cameraDescriptor,
@@ -338,18 +398,94 @@ namespace Tsukuyomi.Rendering
                 _settings,
                 viewProjection,
                 currentJitterUv,
-                context.CameraData);
-            historyValid &= previousRawColor != null && previousRawDepth != null && temporal.CanAccumulate;
+                context.CameraData,
+                _paired);
+            historyValid &= previousRawDepth != null && !temporal.ResetHistory;
             passData.PreviousInverseViewProjection = ssgiHistory.PreviousViewProjection.inverse;
+            passData.PreviousClipFromCurrent = ssgiHistory.PreviousViewProjection * passData.InverseViewProjection;
             passData.JitterDeltaUv = ssgiHistory.PreviousJitterUv - currentJitterUv;
 
-            TextureHandle historyColor = previousRawColor != null
-                ? graphResources.ImportTexture(previousRawColor, AccessFlags.Read)
-                : graphResources.UseTexture(context.RenderGraph.defaultResources.blackTexture, AccessFlags.Read);
+            TextureHandle historyColor;
+            if (_paired)
+            {
+                var stamp = ssgiHistory.CaptureStamp;
+                historyValid &= stamp.Frame == Time.frameCount - 1 && stamp.PreExposure > 0f &&
+                    Mathf.Approximately(stamp.PreExposure, temporal.PreviousPreExposure);
+                // The graph orders this read before the same texture is overwritten.
+                var target = context.RenderGraph.ImportTexture(ssgiHistory.Color);
+                var copy = context.FrameData.GetOrCreate<TsukuyomiSsgiCapturePass.Destination>();
+                copy.Pack = _traceCompute;
+                copy.Target = target;
+                copy.Stamp = stamp;
+                copy.PreExposure = temporal.PreExposure;
+                historyColor = historyValid ? target : context.RenderGraph.defaultResources.blackTexture;
+                graphResources.UseTexture(historyColor, AccessFlags.Read);
+            }
+            else
+            {
+                RTHandle colorSource = historyManager.GetHistoryForRead<RawColorHistory>()?.GetPreviousTexture();
+                historyValid &= colorSource != null;
+                historyColor = colorSource != null
+                    ? graphResources.ImportTexture(colorSource, AccessFlags.Read)
+                    : graphResources.UseTexture(context.RenderGraph.defaultResources.blackTexture, AccessFlags.Read);
+            }
             TextureHandle historyDepth = previousRawDepth != null
                 ? graphResources.ImportTexture(previousRawDepth, AccessFlags.Read)
                 : graphResources.UseTexture(cameraDepth, AccessFlags.Read);
             var normalHistory = HistoryTextureHelper.ImportPair(graphResources, ssgiHistory.GetPreviousNormal(), ssgiHistory.GetCurrentNormal());
+
+            graphResources.UseTexture(cameraDepth, AccessFlags.Read);
+            graphResources.UseTexture(cameraNormals, AccessFlags.Read);
+            graphResources.UseTexture(motionVectorTexture, AccessFlags.Read);
+            graphResources.UseTexture(depthPyramid, AccessFlags.Read);
+            graphResources.UseBuffer(depthPyramidOffsets, AccessFlags.Read);
+
+            passData.TraceCompute = _traceCompute;
+            passData.TemporalCompute = _temporalCompute;
+            passData.CopyNormalsKernel = _copyNormalsKernel;
+            passData.ValidateHistoryKernel = _validateHistoryKernel;
+            TsukuyomiScreenSpaceGlobalIlluminationResolvedSettings settings = _settings;
+            passData.FullResolution = ResolutionVector(fullWidth, fullHeight);
+            passData.TraceResolution = ResolutionVector(traceWidth, traceHeight);
+            float near = context.CameraData.camera.nearClipPlane;
+            float far = context.CameraData.camera.farClipPlane;
+            float thicknessScale = 1.0f / (1.0f + settings.DepthBufferThickness);
+            passData.ThicknessBias = -near / Mathf.Max(0.0001f, far - near)
+                * (settings.DepthBufferThickness * thicknessScale);
+            passData.FrameIndex = Time.frameCount & 15;
+
+            passData.CameraDepth = cameraDepth;
+            passData.CameraNormals = cameraNormals;
+            passData.MotionVectorTexture = motionVectorTexture;
+            passData.DepthPyramid = depthPyramid;
+            passData.DepthPyramidOffsets = depthPyramidOffsets;
+            passData.ViewProjection = viewProjection;
+            passData.SourceHistoryValid = historyValid;
+            passData.PreExposure = temporal.PreExposure;
+            passData.HistoryValid = historyValid;
+            passData.HistoryExposure = temporal.HistoryColorScale;
+            passData.HistoryColor = historyColor;
+            passData.HistoryDepth = historyDepth;
+            passData.PreviousNormalHistory = normalHistory.Previous;
+            passData.CurrentNormalHistory = normalHistory.Current;
+            passData.Settings = settings;
+            passData.ThicknessScale = thicknessScale;
+
+            passData.HistoryValid &= temporal.CanAccumulate;
+            var turnAction = ssgiHistory.UpdateTurn(cameraDescriptor, traceWidth, traceHeight, temporal,
+                passData.HistoryValid && _settings.Denoise,
+                out var turnProjection, out float turnExposure);
+            passData.TurnSnapshot = TextureHandle.nullHandle;
+            if (turnAction != TsukuyomiScreenSpaceGlobalIlluminationHistory.TurnAction.None)
+            {
+                bool save = turnAction == TsukuyomiScreenSpaceGlobalIlluminationHistory.TurnAction.Save;
+                passData.TurnSnapshot = graphResources.ImportTexture(ssgiHistory.TurnSnapshot, save ? AccessFlags.Write : AccessFlags.Read);
+                passData.SaveTurn = save;
+                passData.TurnKernel = _temporalCompute.FindKernel(save ? "SaveTurn" : "ReconstructReturn");
+                passData.TurnFromCurrent = turnProjection * passData.InverseViewProjection;
+                passData.TurnExposure = turnExposure;
+            }
+
             var gi0History = HistoryTextureHelper.ImportPair(graphResources, ssgiHistory.GetPreviousGi0(), ssgiHistory.GetCurrentGi0());
             var gi1History = HistoryTextureHelper.ImportPair(graphResources, ssgiHistory.GetPreviousGi1(), ssgiHistory.GetCurrentGi1());
 
@@ -358,10 +494,12 @@ namespace Tsukuyomi.Rendering
                 GraphicsFormatUsage.LoadStore)
                 ? GraphicsFormat.B10G11R11_UFloatPack32
                 : GraphicsFormat.R16G16B16A16_SFloat;
+            // Only the paired filter needs alpha. The resolved GI format stays unchanged.
+            passData.DepthAwareColor = _paired;
             TextureHandle historyColorHalf = graphResources.CreateTexture(TextureDescriptors.Color2D(
                 halfWidth,
                 halfHeight,
-                giFormat,
+                passData.DepthAwareColor ? GraphicsFormat.R16G16B16A16_SFloat : giFormat,
                 "_TsukuyomiSsgiHistoryColorHalf",
                 FilterMode.Bilinear, randomWrite: true), AccessFlags.ReadWrite);
             TextureHandle hitPoint = graphResources.CreateTexture(TextureDescriptors.Color2D(
@@ -408,52 +546,27 @@ namespace Tsukuyomi.Rendering
                     FilterMode.Bilinear, randomWrite: true), AccessFlags.Write)
                 : signal;
 
-            graphResources.UseTexture(cameraDepth, AccessFlags.Read);
-            graphResources.UseTexture(cameraNormals, AccessFlags.Read);
-            graphResources.UseTexture(motionVectorTexture, AccessFlags.Read);
-            graphResources.UseTexture(depthPyramid, AccessFlags.Read);
-            graphResources.UseBuffer(depthPyramidOffsets, AccessFlags.Read);
             context.Builder.UseAllGlobalTextures(true);
             context.Builder.AllowGlobalStateModification(true);
             context.Builder.SetGlobalTextureAfterPass(finalIndirectDiffuse, GlobalTextureId);
 
-            passData.TraceCompute = _traceCompute;
-            passData.TemporalCompute = _temporalCompute;
             passData.DenoiserCompute = _denoiserCompute;
             passData.UpsampleCompute = _upsampleCompute;
-            passData.DownsampleHistoryKernel = _downsampleHistoryKernel;
-            passData.TraceKernel = _settings.HalfResolution ? _traceHalfKernel : _traceKernel;
-            passData.ReprojectKernel = _settings.HalfResolution ? _reprojectHalfKernel : _reprojectKernel;
-            passData.CopyNormalsKernel = _copyNormalsKernel;
-            passData.ValidateHistoryKernel = _validateHistoryKernel;
+            passData.DownsampleHistoryKernel = passData.DepthAwareColor
+                ? _traceCompute.FindKernel("DownsamplePairedHistory")
+                : _downsampleHistoryKernel;
+            passData.TraceKernel = passData.DepthAwareColor
+                ? _traceCompute.FindKernel("TracePairedHistory")
+                : _traceKernel;
+            passData.ReprojectKernel = passData.DepthAwareColor
+                ? _traceCompute.FindKernel("ReprojectPairedHistory")
+                : _reprojectKernel;
             passData.TemporalKernel = _temporalKernel;
             passData.SpatialKernel = _spatialKernel;
             passData.UpsampleKernel = _upsampleKernel;
-            TsukuyomiScreenSpaceGlobalIlluminationResolvedSettings settings = _settings;
-            passData.FullResolution = ResolutionVector(fullWidth, fullHeight);
-            passData.TraceResolution = ResolutionVector(traceWidth, traceHeight);
             passData.SpatialResolution = ResolutionVector(spatialWidth, spatialHeight);
             passData.HalfColorResolution = ResolutionVector(halfWidth, halfHeight);
             FillAmbientProbeData(RenderSettings.ambientProbe, passData.AmbientProbeData);
-            float near = context.CameraData.camera.nearClipPlane;
-            float far = context.CameraData.camera.farClipPlane;
-            float thicknessScale = 1.0f / (1.0f + settings.DepthBufferThickness);
-            passData.ThicknessBias = -near / Mathf.Max(0.0001f, far - near)
-                * (settings.DepthBufferThickness * thicknessScale);
-            passData.FrameIndex = Time.frameCount & 15;
-
-            passData.CameraDepth = cameraDepth;
-            passData.CameraNormals = cameraNormals;
-            passData.MotionVectorTexture = motionVectorTexture;
-            passData.DepthPyramid = depthPyramid;
-            passData.DepthPyramidOffsets = depthPyramidOffsets;
-            passData.ViewProjection = viewProjection;
-            passData.HistoryValid = historyValid;
-            passData.HistoryExposure = temporal.HistoryColorScale;
-            passData.HistoryColor = historyColor;
-            passData.HistoryDepth = historyDepth;
-            passData.PreviousNormalHistory = normalHistory.Previous;
-            passData.CurrentNormalHistory = normalHistory.Current;
             passData.PreviousGi0 = gi0History.Previous;
             passData.CurrentGi0 = gi0History.Current;
             passData.PreviousGi1 = gi1History.Previous;
@@ -467,8 +580,6 @@ namespace Tsukuyomi.Rendering
             passData.Signal = signal;
             passData.RequiresUpsample = requiresUpsample;
             passData.FinalIndirectDiffuse = finalIndirectDiffuse;
-            passData.Settings = settings;
-            passData.ThicknessScale = thicknessScale;
 
             context.SetRenderFunc(passData, static (state, graphContext) =>
             {
@@ -476,22 +587,18 @@ namespace Tsukuyomi.Rendering
 
                 SetResolution(graphContext.cmd, state.TraceCompute, state.FullResolution, state.HalfColorResolution);
                 graphContext.cmd.SetComputeFloatParam(state.TraceCompute, HistoryExposureId, state.HistoryExposure);
+                graphContext.cmd.SetComputeIntParam(state.TraceCompute, SourceHistoryValidId, state.SourceHistoryValid ? 1 : 0);
+                if (state.DepthAwareColor)
+                {
+                    graphContext.cmd.SetComputeIntParam(state.TraceCompute, RecoverSurfaceHistoryId, state.Settings.RecoverSurfaceHistory ? 1 : 0);
+                    graphContext.cmd.SetComputeIntParam(state.TraceCompute, SkipOccludedCellsId, state.Settings.SkipOccludedCells ? 1 : 0);
+                    graphContext.cmd.SetComputeTextureParam(state.TraceCompute, state.ReprojectKernel, HistoryColorTextureId, state.HistoryColor);
+                }
                 graphContext.cmd.SetComputeTextureParam(state.TraceCompute, state.DownsampleHistoryKernel, HistoryColorTextureId, state.HistoryColor);
                 graphContext.cmd.SetComputeTextureParam(state.TraceCompute, state.DownsampleHistoryKernel, HistoryColorHalfTextureRwId, state.HistoryColorHalf);
                 Dispatch(graphContext.cmd, state.TraceCompute, state.DownsampleHistoryKernel, state.HalfColorResolution);
 
-                SetTraceParameters(
-                    graphContext.cmd,
-                    state.TraceCompute,
-                    state.FullResolution,
-                    state.TraceResolution,
-                    state.ViewProjection,
-                    state.InverseViewProjection,
-                    state.Settings,
-                    state.ThicknessScale,
-                    state.ThicknessBias,
-                    state.JitterDeltaUv,
-                    state.FrameIndex);
+                PrepareTrace(graphContext.cmd, state);
                 graphContext.cmd.SetComputeTextureParam(state.TraceCompute, state.TraceKernel, CameraNormalsTextureId, state.CameraNormals);
                 graphContext.cmd.SetComputeTextureParam(state.TraceCompute, state.TraceKernel, DepthPyramidId, state.DepthPyramid);
                 graphContext.cmd.SetComputeBufferParam(state.TraceCompute, state.TraceKernel, DepthPyramidMipLevelOffsetsId, state.DepthPyramidOffsets);
@@ -501,37 +608,34 @@ namespace Tsukuyomi.Rendering
                 graphContext.cmd.SetComputeTextureParam(state.TraceCompute, state.ReprojectKernel, CameraNormalsTextureId, state.CameraNormals);
                 graphContext.cmd.SetComputeTextureParam(state.TraceCompute, state.ReprojectKernel, MotionVectorTextureId, state.MotionVectorTexture);
                 graphContext.cmd.SetComputeTextureParam(state.TraceCompute, state.ReprojectKernel, DepthPyramidId, state.DepthPyramid);
-                graphContext.cmd.SetComputeTextureParam(state.TraceCompute, state.ReprojectKernel, HistoryDepthTextureId, state.HistoryDepth);
+                if (!state.DepthAwareColor)
+                    graphContext.cmd.SetComputeTextureParam(state.TraceCompute, state.ReprojectKernel, HistoryDepthTextureId, state.HistoryDepth);
                 graphContext.cmd.SetComputeTextureParam(state.TraceCompute, state.ReprojectKernel, HistoryColorHalfTextureId, state.HistoryColorHalf);
                 graphContext.cmd.SetComputeTextureParam(state.TraceCompute, state.ReprojectKernel, HitPointTextureId, state.HitPoint);
                 graphContext.cmd.SetComputeTextureParam(state.TraceCompute, state.ReprojectKernel, IndirectDiffuseTextureRwId, state.RawIndirectDiffuse);
+                bool refine = state.Settings.Sampling == TsukuyomiSsgiSampling.AdaptiveSobol &&
+                    state.Settings.Denoise && state.HistoryValid;
+                graphContext.cmd.SetComputeMatrixParam(state.TraceCompute, PreviousClipId, state.PreviousClipFromCurrent);
+                graphContext.cmd.SetComputeIntParam(state.TraceCompute, RefineId, refine ? 1 : 0);
+                graphContext.cmd.SetComputeBufferParam(state.TraceCompute, state.ReprojectKernel, DepthPyramidMipLevelOffsetsId, state.DepthPyramidOffsets);
+                graphContext.cmd.SetComputeTextureParam(state.TraceCompute, state.ReprojectKernel, PreviousSignalId,
+                    refine ? state.PreviousGi0 : state.HistoryColorHalf);
+                graphContext.cmd.SetComputeFloatParam(state.TraceCompute, PreExposureId, state.PreExposure);
                 graphContext.cmd.SetComputeVectorArrayParam(state.TraceCompute, AmbientProbeDataId, state.AmbientProbeData);
                 Dispatch(graphContext.cmd, state.TraceCompute, state.ReprojectKernel, state.TraceResolution);
 
                 if (state.Settings.Denoise)
                 {
-                    graphContext.cmd.SetComputeFloatParam(state.TemporalCompute, HistoryExposureId, state.HistoryExposure);
-                    graphContext.cmd.SetComputeVectorParam(state.TemporalCompute, FullResolutionId, state.FullResolution);
-                    graphContext.cmd.SetComputeTextureParam(state.TemporalCompute, state.CopyNormalsKernel, CameraNormalsTextureId, state.CameraNormals);
-                    graphContext.cmd.SetComputeTextureParam(state.TemporalCompute, state.CopyNormalsKernel, OutputNormalHistoryRwId, state.CurrentNormalHistory);
-                    Dispatch(graphContext.cmd, state.TemporalCompute, state.CopyNormalsKernel, state.FullResolution);
-
-                    graphContext.cmd.SetComputeMatrixParam(state.TemporalCompute, InverseViewProjectionId, state.InverseViewProjection);
-                    graphContext.cmd.SetComputeMatrixParam(state.TemporalCompute, PreviousInverseViewProjectionId, state.PreviousInverseViewProjection);
-                    graphContext.cmd.SetComputeVectorParam(state.TemporalCompute, JitterDeltaId, state.JitterDeltaUv);
-                    graphContext.cmd.SetComputeIntParam(state.TemporalCompute, HistoryValidId, state.HistoryValid ? 1 : 0);
-                    graphContext.cmd.SetComputeTextureParam(state.TemporalCompute, state.ValidateHistoryKernel, CameraDepthTextureId, state.CameraDepth);
-                    graphContext.cmd.SetComputeTextureParam(state.TemporalCompute, state.ValidateHistoryKernel, CameraNormalsTextureId, state.CameraNormals);
-                    graphContext.cmd.SetComputeTextureParam(state.TemporalCompute, state.ValidateHistoryKernel, MotionVectorTextureId, state.MotionVectorTexture);
-                    graphContext.cmd.SetComputeTextureParam(state.TemporalCompute, state.ValidateHistoryKernel, HistoryDepthTextureId, state.HistoryDepth);
-                    graphContext.cmd.SetComputeTextureParam(state.TemporalCompute, state.ValidateHistoryKernel, HistoryNormalTextureId, state.PreviousNormalHistory);
-                    graphContext.cmd.SetComputeTextureParam(state.TemporalCompute, state.ValidateHistoryKernel, HistoryValidationTextureRwId, state.HistoryValidation);
-                    Dispatch(graphContext.cmd, state.TemporalCompute, state.ValidateHistoryKernel, state.FullResolution);
-
+                    ValidateGeometry(graphContext.cmd, state);
+                    int firstKernel = PrepareTurn(graphContext.cmd, state);
+                    BindSurface(graphContext.cmd, state, state.TemporalKernel);
+                    graphContext.cmd.SetComputeIntParam(state.TemporalCompute, FilteredInputId, 0);
+                    graphContext.cmd.SetComputeIntParam(state.TemporalCompute, PairedInputId, state.DepthAwareColor ? 1 : 0);
+                    graphContext.cmd.SetComputeMatrixParam(state.TemporalCompute, PreviousClipId, state.PreviousClipFromCurrent);
                     DispatchTemporal(
                         graphContext.cmd,
                         state.TemporalCompute,
-                        state.TemporalKernel,
+                        firstKernel,
                         state.RawIndirectDiffuse,
                         state.PreviousGi0,
                         state.CurrentGi0,
@@ -553,6 +657,8 @@ namespace Tsukuyomi.Rendering
 
                     if (state.Settings.SecondDenoiser)
                     {
+                        graphContext.cmd.SetComputeIntParam(state.TemporalCompute, FilteredInputId, 1);
+
                         DispatchTemporal(
                             graphContext.cmd,
                             state.TemporalCompute,
@@ -590,6 +696,74 @@ namespace Tsukuyomi.Rendering
             }, _profilingSampler);
         }
 
+        private static void BindSurface(UnsafeCommandBuffer cmd, RenderData state, int kernel)
+        {
+            cmd.SetComputeTextureParam(state.TemporalCompute, kernel, CameraDepthTextureId, state.CameraDepth);
+            cmd.SetComputeTextureParam(state.TemporalCompute, kernel, CameraNormalsTextureId, state.CameraNormals);
+        }
+
+        private static int PrepareTurn(UnsafeCommandBuffer cmd, RenderData state)
+        {
+            if (!state.TurnSnapshot.IsValid())
+                return state.TemporalKernel;
+
+            var compute = state.TemporalCompute;
+            int kernel = state.TurnKernel;
+            if (state.SaveTurn)
+            {
+                cmd.SetComputeVectorParam(compute, SignalResolutionId, state.TraceResolution);
+                cmd.SetComputeTextureParam(compute, kernel, HistoryIndirectDiffuseTextureId, state.PreviousGi0);
+                cmd.SetComputeTextureParam(compute, kernel, HistoryNormalTextureId, state.PreviousNormalHistory);
+                cmd.SetComputeTextureParam(compute, kernel, HistoryDepthTextureId, state.HistoryDepth);
+                cmd.SetComputeTextureParam(compute, kernel, TurnOutputId, state.TurnSnapshot);
+                Dispatch(cmd, compute, kernel, state.TraceResolution);
+                return state.TemporalKernel;
+            }
+
+            cmd.SetComputeTextureParam(compute, kernel, TurnSourceId, state.TurnSnapshot);
+            cmd.SetComputeMatrixParam(compute, TurnProjectionId, state.TurnFromCurrent);
+            cmd.SetComputeFloatParam(compute, TurnExposureId, state.TurnExposure);
+            BindSurface(cmd, state, kernel);
+            return kernel;
+        }
+
+        private static void ValidateGeometry(UnsafeCommandBuffer cmd, RenderData state)
+        {
+            cmd.SetComputeFloatParam(state.TemporalCompute, HistoryExposureId, state.HistoryExposure);
+            cmd.SetComputeVectorParam(state.TemporalCompute, FullResolutionId, state.FullResolution);
+            cmd.SetComputeTextureParam(state.TemporalCompute, state.CopyNormalsKernel, CameraNormalsTextureId, state.CameraNormals);
+            cmd.SetComputeTextureParam(state.TemporalCompute, state.CopyNormalsKernel, OutputNormalHistoryRwId, state.CurrentNormalHistory);
+            Dispatch(cmd, state.TemporalCompute, state.CopyNormalsKernel, state.FullResolution);
+
+            cmd.SetComputeMatrixParam(state.TemporalCompute, InverseViewProjectionId, state.InverseViewProjection);
+            cmd.SetComputeMatrixParam(state.TemporalCompute, PreviousInverseViewProjectionId, state.PreviousInverseViewProjection);
+            cmd.SetComputeVectorParam(state.TemporalCompute, JitterDeltaId, state.JitterDeltaUv);
+            cmd.SetComputeIntParam(state.TemporalCompute, HistoryValidId, state.HistoryValid ? 1 : 0);
+            cmd.SetComputeTextureParam(state.TemporalCompute, state.ValidateHistoryKernel, CameraDepthTextureId, state.CameraDepth);
+            cmd.SetComputeTextureParam(state.TemporalCompute, state.ValidateHistoryKernel, CameraNormalsTextureId, state.CameraNormals);
+            cmd.SetComputeTextureParam(state.TemporalCompute, state.ValidateHistoryKernel, MotionVectorTextureId, state.MotionVectorTexture);
+            cmd.SetComputeTextureParam(state.TemporalCompute, state.ValidateHistoryKernel, HistoryDepthTextureId, state.HistoryDepth);
+            cmd.SetComputeTextureParam(state.TemporalCompute, state.ValidateHistoryKernel, HistoryNormalTextureId, state.PreviousNormalHistory);
+            cmd.SetComputeTextureParam(state.TemporalCompute, state.ValidateHistoryKernel, HistoryValidationTextureRwId, state.HistoryValidation);
+            Dispatch(cmd, state.TemporalCompute, state.ValidateHistoryKernel, state.FullResolution);
+        }
+
+        private static void PrepareTrace(UnsafeCommandBuffer cmd, RenderData state)
+        {
+            SetTraceParameters(
+                cmd,
+                state.TraceCompute,
+                state.FullResolution,
+                state.TraceResolution,
+                state.ViewProjection,
+                state.InverseViewProjection,
+                state.Settings,
+                state.ThicknessScale,
+                state.ThicknessBias,
+                state.JitterDeltaUv,
+                state.FrameIndex);
+        }
+
         private bool KernelsAreValid()
         {
             return _traceCompute != null
@@ -598,9 +772,7 @@ namespace Tsukuyomi.Rendering
                 && _upsampleCompute != null
                 && _downsampleHistoryKernel >= 0
                 && _traceKernel >= 0
-                && _traceHalfKernel >= 0
                 && _reprojectKernel >= 0
-                && _reprojectHalfKernel >= 0
                 && _copyNormalsKernel >= 0
                 && _validateHistoryKernel >= 0
                 && _temporalKernel >= 0
@@ -624,7 +796,6 @@ namespace Tsukuyomi.Rendering
         {
             return new Vector4(width, height, 1.0f / width, 1.0f / height);
         }
-
 
         private static void FillAmbientProbeData(SphericalHarmonicsL2 ambientProbe, Vector4[] data)
         {
@@ -720,6 +891,82 @@ namespace Tsukuyomi.Rendering
         private static int DivRoundUp(int value, int divisor)
         {
             return (value + divisor - 1) / divisor;
+        }
+    }
+
+    // Camera color is already pre-exposed. Exposure conversion belongs to the
+    // next frame's downsample step, just as it does for the original input.
+    internal sealed class TsukuyomiSsgiCapturePass : UnsafePass
+    {
+        internal sealed class Destination : ContextItem
+        {
+            internal TextureHandle Target;
+            internal ComputeShader Pack;
+            internal TsukuyomiSsgiCaptureStamp Stamp;
+            internal float PreExposure;
+
+            public override void Reset()
+            {
+                Target = TextureHandle.nullHandle;
+                Pack = null;
+                Stamp = null;
+                PreExposure = 0f;
+            }
+        }
+
+        private sealed class Copy
+        {
+            internal TextureHandle Source, Target, Depth;
+            internal ComputeShader Pack;
+            internal int Width, Height;
+            internal TsukuyomiSsgiCaptureStamp Stamp;
+            internal float PreExposure;
+            internal int Frame;
+        }
+
+        public override string Name => "SSGI Capture Opaque And Sky HDR";
+
+        public override void Record(in UnsafePassContext context)
+        {
+            if (!context.FrameData.Contains<Destination>())
+                return;
+            var dst = context.FrameData.Get<Destination>();
+            var src = context.Resources.ActiveColor;
+            if (!dst.Target.IsValid() || !src.IsValid())
+                return;
+            var a = context.RenderGraph.GetTextureDesc(src);
+            var b = context.RenderGraph.GetTextureDesc(dst.Target);
+            if (dst.Pack == null || a.width != b.width || a.height != b.height ||
+                a.msaaSamples != b.msaaSamples || a.dimension != b.dimension || a.slices != b.slices)
+                return;
+
+            var copy = context.GetOrCreateData<Copy>();
+            copy.Pack = dst.Pack;
+            copy.Depth = context.Resources.ActiveDepth;
+            if (!copy.Depth.IsValid())
+                return;
+            copy.Width = b.width;
+            copy.Height = b.height;
+            context.Builder.UseTexture(copy.Depth, AccessFlags.Read);
+            copy.Source = src;
+            copy.Target = dst.Target;
+            copy.Stamp = dst.Stamp;
+            copy.PreExposure = dst.PreExposure;
+            copy.Frame = Time.frameCount;
+            context.Builder.UseTexture(src, AccessFlags.Read);
+            context.Builder.UseTexture(dst.Target, AccessFlags.WriteAll);
+            context.SetRenderFunc(copy, static (data, ctx) =>
+            {
+                // Later passes can change depth without changing the captured sky.
+                // Pair these two inputs before either attachment can be overwritten.
+                int kernel = data.Pack.FindKernel("CapturePairedHistory");
+                ctx.cmd.SetComputeTextureParam(data.Pack, kernel, "_HistoryColorTexture", data.Source);
+                ctx.cmd.SetComputeTextureParam(data.Pack, kernel, "_HistoryDepthTexture", data.Depth);
+                ctx.cmd.SetComputeTextureParam(data.Pack, kernel, "_PairedCaptureRW", data.Target);
+                ctx.cmd.DispatchCompute(data.Pack, kernel, (data.Width + 7) / 8, (data.Height + 7) / 8, 1);
+                data.Stamp.Frame = data.Frame;
+                data.Stamp.PreExposure = data.PreExposure;
+            });
         }
     }
 }

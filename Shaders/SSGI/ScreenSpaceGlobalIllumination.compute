@@ -4,15 +4,20 @@
 #pragma only_renderers d3d11 vulkan metal
 
 #pragma kernel DownsampleHistoryColor
+#pragma kernel CapturePairedHistory SSGI_CAPTURE_PAIR
+#pragma kernel DownsamplePairedHistory SSGI_PAIRED_COLOR
+#pragma kernel ReprojectPairedHistory REPROJECT_SSGI SSGI_PAIRED_COLOR
+#pragma kernel TracePairedHistory TRACE_SSGI SSGI_PAIRED_COLOR
 #pragma kernel TraceGlobalIllumination TRACE_SSGI
-#pragma kernel TraceGlobalIlluminationHalf TRACE_SSGI HALF_RESOLUTION
 #pragma kernel ReprojectGlobalIllumination REPROJECT_SSGI
-#pragma kernel ReprojectGlobalIlluminationHalf REPROJECT_SSGI HALF_RESOLUTION
 
 #pragma multi_compile _ PROBE_VOLUMES_L1 PROBE_VOLUMES_L2
 #pragma multi_compile _ _CLUSTER_LIGHT_LOOP
+#pragma multi_compile _ _REFLECTION_PROBE_ATLAS
+#pragma multi_compile _ REFLECTION_PROBE_ROTATION
 
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+#include "SsgiSampling.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareNormalsTexture.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Sampling/Sampling.hlsl"
@@ -37,6 +42,9 @@ float4 _FullResolution;
 float4 _OutputResolution;
 float4x4 _SsgiViewProjection;
 float4x4 _SsgiInverseViewProjection;
+#if defined(REPROJECT_SSGI)
+float4x4 _SsgiPreviousClipFromCurrent;
+#endif
 float2 _SsgiJitterDelta;
 float4 _SsgiAmbientProbeData[7];
 int _RayMarchingSteps;
@@ -45,6 +53,12 @@ float _RayMarchingThicknessBias;
 int _RayMarchingFallbackHierarchy;
 int _IndirectDiffuseFrameIndex;
 int _SsgiEnableProbeVolumes;
+int _SsgiSourceHistoryValid;
+#if defined(SSGI_PAIRED_COLOR)
+int _SsgiRecoverSurfaceHistory;
+int _SsgiSkipOccludedCells;
+#endif
+float _SsgiPreExposure;
 
 float3 EvaluateSsgiEnvironmentLighting(float3 normalWS)
 {
@@ -62,17 +76,89 @@ float Hash01(uint value)
     return (value & 0x00ffffffu) / 16777216.0;
 }
 
-float2 GetSample(uint2 pixelCoord)
+float2 SampleScrambledSobol(uint2 pixel, uint index)
 {
-    uint seed = pixelCoord.x + pixelCoord.y * 4093u + (uint)_IndirectDiffuseFrameIndex * 131071u;
-    return float2(Hash01(seed), Hash01(seed ^ 0x9e3779b9u));
+    // Five binary direction numbers cover the primary and optional second
+    // 16-frame sequences. Digital shifts decorrelate neighboring receivers.
+    uint gray = index ^ (index >> 1u);
+    uint x = reversebits(gray);
+    uint y = 0u;
+    uint v = 0x80000000u;
+    [unroll] for (uint i = 0u; i < 5u; ++i)
+    {
+        if ((gray & (1u << i)) != 0u)
+            y ^= v;
+        v ^= v >> 1u;
+    }
+
+    uint seed = pixel.x + pixel.y * 4093u;
+    uint2 scramble = (uint2)(float2(Hash01(seed), Hash01(seed ^ 0x9e3779b9u)) * 16777216.0);
+    return ((uint2(x, y) >> 8u) ^ scramble) * (1.0 / 16777216.0);
 }
 
 float3 GetSampleDirection(uint2 pixelCoord, float3 normalWS)
 {
-    float2 sample = GetSample(pixelCoord);
+    float2 sample = SampleScrambledSobol(pixelCoord, (uint)_IndirectDiffuseFrameIndex);
     return SampleHemisphereCosine(sample.x, sample.y, normalWS);
 }
+
+#if defined(SSGI_PAIRED_COLOR)
+// A ray can leave a room through a finite gap even if it subsequently exits
+// the screen. Require a wholly empty Hi-Z cell and depth support on both
+// sides. This is a screen-space estimate, not a test of off-screen visibility.
+bool SupportedOpening(float2 pixel, float3 origin, float3 direction, float t0, float t1,
+                      int mip, out float3 aperture)
+{
+    aperture = 0.0;
+    int step = 1 << mip;
+    int2 limit = (int2)_FullResolution.xy - step;
+    int2 center = ((int2)pixel >> mip) << mip;
+    if (any(center < 0) || any(center > limit))
+        return false;
+
+    float nearDepth = origin.z + direction.z * t0;
+    float farDepth = origin.z + direction.z * t1;
+    int2 start = _DepthPyramidMipLevelOffsets[mip];
+    [unroll] for (int axis = 0; axis < 2; axis++)
+    {
+        int2 stride = (axis == 0) ? int2(step, 0) : int2(0, step);
+        float left = 0.0, right = 0.0;
+        float dl = 0.0, dr = 0.0;
+        [unroll] for (int span = 1; span <= 3; span++)
+        {
+            int2 a = center - span * stride;
+            int2 b = center + span * stride;
+            if (left == 0.0 && all(a >= 0))
+            {
+                left = _DepthPyramid.Load(int3(start + (a >> mip), 0));
+                dl = span;
+            }
+            if (right == 0.0 && all(b <= limit))
+            {
+                right = _DepthPyramid.Load(int3(start + (b >> mip), 0));
+                dr = span;
+            }
+        }
+        if (left <= 0.0 || right <= 0.0)
+            continue;
+
+        float2 z = float2(LinearEyeDepth(left, _ZBufferParams), LinearEyeDepth(right, _ZBufferParams));
+        if (abs(z.x - z.y) > 0.2 * min(z.x, z.y))
+            continue;
+        float plane = lerp(left, right, dl / (dl + dr));
+        if ((nearDepth - plane) * (farDepth - plane) > 0.0)
+            continue;
+
+        float t = (plane - origin.z) / direction.z;
+        if (t >= t0 && t <= t1)
+        {
+            aperture = float3(origin.xy + t * direction.xy, 0.0);
+            return true;
+        }
+    }
+    return false;
+}
+#endif
 
 bool RayMarch(
     float3 positionWS,
@@ -137,12 +223,66 @@ bool RayMarch(
         bool insideFloor = belowFloor && aboveBase;
         bool hitFloor = distanceAlongRay <= floorDistance && floorDistance <= wallDistance;
 
+#if defined(SSGI_PAIRED_COLOR)
+        [branch] if (mipLevel >= 2 && cellBounds.z == UNITY_RAW_FAR_CLIP_VALUE && abs(rayDirection.z) > 1e-8)
+        {
+            float3 crossing;
+            if (SupportedOpening(rayPosition.xy, rayOrigin, rayDirection, distanceAlongRay,
+                                 min(wallDistance, maximumDistance), mipLevel, crossing))
+            {
+                rayPosition = crossing;
+                return true;
+            }
+        }
+#endif
+
+        // Reversed Z: the closest depth bounds the entire cell. A ray moving
+        // towards the eye stays in front once it clears this bound. Descend
+        // without advancing for ambiguous cells and keep mip 0 tests intact.
+        if (rayTowardsEye && mipLevel > 0)
+        {
+            if (rayPosition.z > cellBounds.z + 1e-7)
+            {
+                distanceAlongRay = wallDistance;
+                mipLevel = min(mipLevel + 1, 6);
+            }
+            else
+                mipLevel--;
+
+            iteration++;
+            continue;
+        }
+
+#if defined(SSGI_PAIRED_COLOR)
+        // The closest-depth pyramid cannot tell us if an entire tile is in front
+        // of the ray. Bound a 2x2 footprint with its farthest mip-zero depth.
+        [branch] if (_SsgiSkipOccludedCells != 0 && mipLevel == 0 && belowFloor && !aboveBase && !hitFloor)
+        {
+            int2 next = mipCoord + int2(raySign.xy);
+            if (all(next >= 0) && all(next < int2(_FullResolution.xy)))
+            {
+                float2 end = cellBounds.xy + raySign.xy;
+                float2 exits = end * reciprocalRayDirection.xy - rayOrigin.xy * reciprocalRayDirection.xy;
+                float exitT = min(exits.x, exits.y);
+                float closestZ = max(rayPosition.z, rayOrigin.z + rayDirection.z * exitT);
+                float zX = _DepthPyramid.Load(int3(mipOffset + int2(next.x, mipCoord.y), 0));
+                float zY = _DepthPyramid.Load(int3(mipOffset + int2(mipCoord.x, next.y), 0));
+                float zXY = _DepthPyramid.Load(int3(mipOffset + next, 0));
+                float farthestZ = min(min(cellBounds.z, zXY), min(zX, zY));
+                float back = farthestZ * _RayMarchingThicknessScale + _RayMarchingThicknessBias;
+                // Every skipped pixel would set belowMipZero. Keep that state
+                // for the discontinuity test in the first cell after the skip.
+                if (farthestZ > 0.0 && closestZ + 1e-7 < back && exitT > wallDistance)
+                    wallDistance = exitT;
+            }
+        }
+#endif
         miss = belowMipZero && insideFloor;
         hit = mipLevel == 0 && (hitFloor || insideFloor);
         belowMipZero = mipLevel == 0 && belowFloor;
         distanceAlongRay = hitFloor ? floorDistance : ((mipLevel != 0 && belowFloor) ? distanceAlongRay : wallDistance);
         rayPosition.z = cellBounds.z;
-        mipLevel += (hitFloor || belowFloor || rayTowardsEye) ? -1 : 1;
+        mipLevel += (hitFloor || belowFloor) ? -1 : 1;
         mipLevel = clamp(mipLevel, 0, 6);
         iteration++;
     }
@@ -167,6 +307,162 @@ void DownsampleHistoryColor(uint3 dispatchThreadId : SV_DispatchThreadID)
     _HistoryColorHalfTextureRW[outputCoord] = float4(color * (0.25 * _TsukuyomiHistoryExposure), 1.0);
 }
 
+#if defined(SSGI_CAPTURE_PAIR)
+RWTexture2D<float4> _PairedCaptureRW;
+[numthreads(SSGI_TILE_SIZE, SSGI_TILE_SIZE, 1)]
+void CapturePairedHistory(uint3 id : SV_DispatchThreadID)
+{
+    uint width, height;
+    _PairedCaptureRW.GetDimensions(width, height);
+    if (id.x >= width || id.y >= height)
+        return;
+    float z = _HistoryDepthTexture.Load(int3(id.xy, 0));
+    float depth = z == UNITY_RAW_FAR_CLIP_VALUE ? 0.0 : min(65504.0, LinearEyeDepth(z, _ZBufferParams));
+    _PairedCaptureRW[id.xy] = float4(_HistoryColorTexture.Load(int3(id.xy, 0)).rgb, depth);
+}
+#endif
+
+#if defined(SSGI_PAIRED_COLOR)
+// RGB holds pre-exposure-corrected radiance. Alpha is positive eye depth
+// for the nearest surface or zero for a block consisting entirely of sky.
+float PairTolerance(float eyeDepth)
+{
+    return max(0.02, 0.015 * eyeDepth);
+}
+
+float LoadSurfaceEyeDepth(uint2 pixel)
+{
+    return _HistoryColorTexture.Load(int3(pixel, 0)).a;
+}
+
+[numthreads(SSGI_TILE_SIZE, SSGI_TILE_SIZE, 1)]
+void DownsamplePairedHistory(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= (uint2)_OutputResolution.xy))
+        return;
+
+    // The graph binds a 1x1 fallback on the first frame and after resets.
+    if (_SsgiSourceHistoryValid == 0)
+    {
+        _HistoryColorHalfTextureRW[id.xy] = 0.0;
+        return;
+    }
+    uint2 p = id.xy * 2;
+    uint2 bound = (uint2)_FullResolution.xy - 1u;
+    float4 depths;
+    float3 colors[4];
+    [unroll] for (uint lane = 0u; lane < 4u; lane++)
+    {
+        uint2 tap = min(p + uint2(lane & 1u, lane >> 1u), bound);
+        depths[lane] = LoadSurfaceEyeDepth(tap);
+        colors[lane] = _HistoryColorTexture.Load(int3(tap, 0)).rgb;
+    }
+    float4 positive = depths + (float4)(depths == 0.0) * 65536.0;
+    float anchor = min(min(positive.x, positive.y), min(positive.z, positive.w));
+    anchor = anchor > 65504.0 ? 0.0 : anchor;
+    float4 weights = (float4)(abs(depths - anchor) <= PairTolerance(anchor));
+    if (anchor > 0.0)
+        weights *= (float4)(depths > 0.0);
+    float3 rgb = 0.0;
+    [unroll] for (uint i = 0u; i < 4u; i++)
+        rgb += colors[i] * weights[i];
+    rgb *= _TsukuyomiHistoryExposure / max(1.0, dot(weights, 1.0.xxxx));
+    _HistoryColorHalfTextureRW[id.xy] = float4(min(rgb, 65504.0), anchor);
+}
+
+#if defined(REPROJECT_SSGI)
+// Only retry the bilinear footprint of a rejected surface. Limit the search
+// to subpixel offsets and to motion consistent with camera reprojection.
+bool TryRecoverPairedSurface(float4 projected, float expectedEye, inout float2 previousUv, inout float previousEye)
+{
+    float2 cameraUv = projected.xy / projected.w;
+#if UNITY_UV_STARTS_AT_TOP
+    cameraUv.y = -cameraUv.y;
+#endif
+    cameraUv = cameraUv * 0.5 + 0.5;
+    float2 residual = (previousUv - cameraUv) * _FullResolution.xy;
+    if (dot(residual, residual) > 0.25 || any(cameraUv < 0.0) || any(cameraUv >= 1.0))
+        return false;
+
+    float2 pixel = previousUv * _FullResolution.xy - 0.5;
+    int2 start = int2(floor(pixel));
+    float tolerance = PairTolerance(expectedEye);
+    float bestDistanceSq = 1.0;
+    float bestDepth = 0.0;
+    int2 bestCoord = 0;
+    [unroll] for (int i = 0; i < 4; ++i)
+    {
+        int2 coord = start + int2(i & 1, i >> 1);
+        float2 offset = coord - pixel;
+        float distanceSq = dot(offset, offset);
+        if (all(coord >= 0) && all(coord < int2(_FullResolution.xy)) && distanceSq < bestDistanceSq)
+        {
+            float eye = LoadSurfaceEyeDepth(coord);
+            if (eye > 0.0 && abs(eye - expectedEye) <= tolerance)
+            {
+                bestDepth = eye;
+                bestCoord = coord;
+                bestDistanceSq = distanceSq;
+            }
+        }
+    }
+    if (bestDepth <= 0.0)
+        return false;
+    previousUv = (bestCoord + 0.5) * _FullResolution.zw;
+    previousEye = bestDepth;
+    return true;
+}
+
+float3 ReadPairedSurface(float2 uv, float eye)
+{
+    float2 pos = uv * (0.5 * _FullResolution.xy) - 0.5;
+    int2 base = (int2)floor(pos);
+    float2 alpha = frac(pos);
+    int2 bound = ((int2)_FullResolution.xy - 1) >> 1;
+    float3 sum = 0.0;
+    float weight = 0.0;
+    [unroll] for (int i = 0; i < 4; i++)
+    {
+        int2 offset = int2(i & 1, i >> 1);
+        float4 tap = _HistoryColorHalfTexture.Load(int3(clamp(base + offset, 0, bound), 0));
+        float2 w = lerp(1.0 - alpha, alpha, (float2)offset);
+        float k = tap.a > 0.0 && abs(eye - tap.a) <= PairTolerance(eye) ? w.x * w.y : 0.0;
+        sum += tap.rgb * k;
+        weight += k;
+    }
+    // A thin or more distant surface can lose all four anchors.
+    // Only read its already validated full-resolution texel in that case.
+    float3 resolved = sum / max(weight, 0.05);
+    [branch] if (weight < 0.05)
+        resolved = _HistoryColorTexture.SampleLevel(sampler_PointClamp, uv, 0).rgb * _TsukuyomiHistoryExposure;
+    return resolved;
+}
+
+bool ReadVisibleSky(float2 openingUv, out float3 sky)
+{
+    sky = 0.0;
+    // Reproject the visible sky behind the opening. Require a full sky
+    // footprint there too. Off-screen and disoccluded samples are unknown.
+    float4 clip = mul(_SsgiPreviousClipFromCurrent,
+                      ComputeClipSpacePosition(openingUv, UNITY_RAW_FAR_CLIP_VALUE));
+#if UNITY_UV_STARTS_AT_TOP
+    clip.y = -clip.y;
+#endif
+    if (!(clip.w > 0.0) || any(abs(clip.xy) >= clip.w))
+        return false;
+    float2 uv = clip.xy * (0.5 / clip.w) + 0.5;
+    if (LoadSurfaceEyeDepth((uint2)(uv * _FullResolution.xy)) > 0.0)
+        return false;
+    int2 texel = (int2)(uv * _FullResolution.xy) >> 1;
+    float4 tap = _HistoryColorHalfTexture.Load(int3(texel, 0));
+    if (tap.a > 0.0)
+        return false;
+    sky = tap.rgb;
+    return all(isfinite(sky));
+}
+#endif
+#endif
+
 #if defined(TRACE_SSGI)
 void TraceSsgi(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
@@ -174,11 +470,7 @@ void TraceSsgi(uint3 dispatchThreadId : SV_DispatchThreadID)
     if (any(outputCoord >= (uint2)_OutputResolution.xy))
         return;
 
-    uint2 inputCoord = outputCoord;
-#if defined(HALF_RESOLUTION)
-    inputCoord *= 2;
-#endif
-    inputCoord = min(inputCoord, (uint2)_FullResolution.xy - 1);
+    uint2 inputCoord = SsgiReceiver(outputCoord, SsgiPixelStride(_FullResolution.xy, _OutputResolution.xy));
     float deviceDepth = _DepthPyramid.Load(int3(inputCoord, 0));
     _IndirectDiffuseHitPointTextureRW[outputCoord] = float2(99.0, 0.0);
     float3 normalWS = normalize(LoadSceneNormals(inputCoord));
@@ -194,29 +486,65 @@ void TraceSsgi(uint3 dispatchThreadId : SV_DispatchThreadID)
     }
 }
 
+#if defined(SSGI_PAIRED_COLOR)
 [numthreads(SSGI_TILE_SIZE, SSGI_TILE_SIZE, 1)]
-void TraceGlobalIllumination(uint3 dispatchThreadId : SV_DispatchThreadID)
-{
-    TraceSsgi(dispatchThreadId);
-}
-
-[numthreads(SSGI_TILE_SIZE, SSGI_TILE_SIZE, 1)]
-void TraceGlobalIlluminationHalf(uint3 dispatchThreadId : SV_DispatchThreadID)
+void TracePairedHistory(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
     TraceSsgi(dispatchThreadId);
 }
 #endif
 
+[numthreads(SSGI_TILE_SIZE, SSGI_TILE_SIZE, 1)]
+void TraceGlobalIllumination(uint3 dispatchThreadId : SV_DispatchThreadID)
+{
+    TraceSsgi(dispatchThreadId);
+}
+#endif
+
+// URP's combined reflection lookup fills uncovered weight with the sky. Keep
+// coverage separate so that a probes-only miss outside all volumes stays black.
+float3 SampleSsgiReflectionProbes(float3 positionWS, float3 direction, float2 uv, out float coverage)
+{
+    coverage = 0.0;
+    float3 irradiance = 0.0;
+#if USE_CLUSTER_LIGHT_LOOP && defined(_REFLECTION_PROBE_ATLAS)
+    float2 octUv = saturate(PackNormalOctQuadEncode(direction) * 0.5 + 0.5);
+    ClusterIterator iterator = ClusterInit(uv, positionWS, 1);
+    uint index;
+    [loop] while (ClusterNext(iterator, index) && coverage < 0.999)
+    {
+        index -= URP_FP_PROBES_BEGIN;
+        float4 boxMin = urp_ReflProbes_BoxMin[index];
+        float4 boxMax = urp_ReflProbes_BoxMax[index];
+        float3 position = positionWS;
+        if (REFLECTION_PROBE_ROTATION)
+            position = GetRotatedPoint(GetReflectionProbeCenter(boxMin, boxMax), urp_ReflProbes_Rotation[index], positionWS);
+
+        boxMax.w = max(boxMax.w, 1e-5);
+        float weight = min(1.0 - coverage, CalculateProbeWeight(position, boxMin, boxMax));
+        uint mipCount = (uint)abs(urp_ReflProbes_ProbePosition[index].w);
+        if (weight <= 0.0 || mipCount == 0)
+            continue;
+
+        // Diffuse uses the broadest available lobe in URP's seven-level atlas.
+        uint mip = min(6u, mipCount - 1u);
+        float4 tile = urp_ReflProbes_MipScaleOffset[index * 7 + mip];
+        float3 sampleColor = SAMPLE_TEXTURE2D_LOD(urp_ReflProbes_Atlas, sampler_LinearClamp, octUv * tile.xy + tile.zw, 0.0).rgb;
+        // URP writes identity into the atlas metadata when capture exposure is disabled.
+        irradiance += weight * urp_ReflProbes_ExposureMultipliers[index].x * sampleColor;
+        coverage += weight;
+    }
+#endif
+    return irradiance;
+}
+
 float3 EvaluateMissLighting(float3 positionWS, float3 normalWS, float3 sampleDirection, float2 uv)
 {
-    float3 lighting = 0.0;
-#if defined(PROBE_VOLUMES_L1) || defined(PROBE_VOLUMES_L2)
-    // APV can be disabled at runtime even when its shader variant is active. In that case,
-    // use Unity's ambient probe instead of sampling unbound probe-volume data.
-    if (_EnableProbeVolumes == 0)
-        return EvaluateSsgiEnvironmentLighting(normalWS);
+    if (_RayMarchingFallbackHierarchy == 0)
+        return 0.0;
 
-    if (_SsgiEnableProbeVolumes != 0)
+#if defined(PROBE_VOLUMES_L1) || defined(PROBE_VOLUMES_L2)
+    if (_SsgiEnableProbeVolumes != 0 && _EnableProbeVolumes != 0)
     {
         float3 probeLighting = 0.0;
         EvaluateAdaptiveProbeVolume(
@@ -227,88 +555,172 @@ float3 EvaluateMissLighting(float3 positionWS, float3 normalWS, float3 sampleDir
             probeLighting);
         return probeLighting;
     }
-#else
-    // Light Probe Groups are evaluated per renderer and are unavailable to this fullscreen
-    // compute pass. Fall back to the default Environment Lighting ambient probe.
-    return EvaluateSsgiEnvironmentLighting(normalWS);
 #endif
 
+    float coverage = 0.0;
+    float3 lighting = 0.0;
     if ((_RayMarchingFallbackHierarchy & 2) != 0)
+        lighting = SampleSsgiReflectionProbes(positionWS, sampleDirection, uv, coverage);
+
+    // Sky takes precedence over legacy SH for serialized Everything (-1).
+    if ((_RayMarchingFallbackHierarchy & 1) != 0)
     {
-#if USE_CLUSTER_LIGHT_LOOP && CLUSTER_HAS_REFLECTION_PROBES
-        lighting += CalculateIrradianceFromReflectionProbes(
-            sampleDirection,
-            positionWS,
-            1.0,
-            uv);
-#else
-        float4 encodedEnvironment = SAMPLE_TEXTURECUBE_LOD(
-            _GlossyEnvironmentCubeMap,
-            sampler_GlossyEnvironmentCubeMap,
-            sampleDirection,
-            6.0);
-        lighting += DecodeHDREnvironment(encodedEnvironment, _GlossyEnvironmentCubeMap_HDR);
-#endif
+        float4 sky = SAMPLE_TEXTURECUBE_LOD(_GlossyEnvironmentCubeMap, sampler_GlossyEnvironmentCubeMap, sampleDirection, 6.0);
+        lighting += (1.0 - coverage) * DecodeHDREnvironment(sky, _GlossyEnvironmentCubeMap_HDR);
     }
-    else if ((_RayMarchingFallbackHierarchy & 1) != 0)
-        lighting += EvaluateAmbientProbe(sampleDirection);
+    else if ((_RayMarchingFallbackHierarchy & 4) != 0)
+        lighting += (1.0 - coverage) * EvaluateSsgiEnvironmentLighting(normalWS);
     return lighting;
 }
 
 #if defined(REPROJECT_SSGI)
+Texture2D<float4> _SsgiPreviousSignal;
+int _SsgiRefine;
+
+bool NeedsAnotherDirection(uint2 pixel)
+{
+    // Estimate uncertainty before inspecting this frame's random sample.
+    // Conditioning the budget on the current hit would bias the estimator.
+    float2 motion = _MotionVectorTexture.Load(int3(pixel, 0)).xy;
+    float2 prior = pixel + (_SsgiJitterDelta - motion) * _FullResolution.xy;
+    if (!all(isfinite(prior)) || any(prior < 0.0) || any(prior >= _FullResolution.xy))
+        return true;
+
+    uint stride = SsgiPixelStride(_FullResolution.xy, _OutputResolution.xy);
+    float2 uv = SsgiSignalUv(prior, stride, _OutputResolution.zw);
+    float4 center = _SsgiPreviousSignal.SampleLevel(sampler_PointClamp, uv, 0);
+    if (center.a <= 4.0)
+        return true;
+
+    float3 adjacent = _SsgiPreviousSignal.SampleLevel(sampler_PointClamp, uv + _OutputResolution.zw, 0).rgb;
+    float contrast = abs(Luminance(center.rgb) - Luminance(adjacent)) / (0.04 + Luminance(center.rgb + adjacent));
+    return contrast > 0.30 || (contrast > 0.12 && length(motion * _FullResolution.xy) > 1.0);
+}
+
+float3 ResolveDirection(float2 hitUv, float3 positionWS, float3 normalWS, float3 sampleDirection, float2 uv)
+{
+    bool invalid = _SsgiSourceHistoryValid == 0 || any(hitUv < 0.0) || any(hitUv >= 1.0);
+    float3 color = 0.0;
+
+    if (!invalid)
+    {
+        float hitDepth = _DepthPyramid.Load(int3(min((uint2)(hitUv * _FullResolution.xy), (uint2)_FullResolution.xy - 1), 0));
+#if defined(SSGI_PAIRED_COLOR)
+        // A far hit or a supported opening has clear depth at the crossing.
+        // A miss, a screen exit or a rejected surface stays on the usual fallback.
+        if (hitDepth == UNITY_RAW_FAR_CLIP_VALUE)
+        {
+            invalid = !ReadVisibleSky(hitUv, color);
+        }
+        else
+#endif
+        {
+#if defined(SSGI_PAIRED_COLOR)
+            // The hit buffer stores half-precision UVs. Center the motion and
+            // previous-clip lookup on the same texel as the full-res depth.
+            if (_SsgiRecoverSurfaceHistory != 0)
+                hitUv = (floor(hitUv * _FullResolution.xy) + 0.5) * _FullResolution.zw;
+#endif
+            float2 motion = _MotionVectorTexture.SampleLevel(sampler_LinearClamp, hitUv, 0).xy;
+            float2 previousUv = hitUv - motion + _SsgiJitterDelta;
+            invalid = hitDepth == UNITY_RAW_FAR_CLIP_VALUE || !all(isfinite(previousUv)) || any(previousUv < 0.0) || any(previousUv >= 1.0);
+            if (!invalid)
+            {
+                // The hit moves in eye space under camera rotation. Compare both depths
+                // in the previous view and retain motion vectors for moving surfaces.
+                float4 projected = mul(_SsgiPreviousClipFromCurrent, ComputeClipSpacePosition(hitUv, hitDepth));
+                float predicted = projected.z / max(projected.w, 1e-6);
+                float expectedEye = LinearEyeDepth(predicted, _ZBufferParams);
+#if defined(SSGI_PAIRED_COLOR)
+                float previousEye = LoadSurfaceEyeDepth((uint2)(previousUv * _FullResolution.xy));
+                bool hasSurface = previousEye > 0.0;
+#else
+                float historyDepth = _HistoryDepthTexture.SampleLevel(sampler_PointClamp, previousUv, 0);
+                float previousEye = LinearEyeDepth(historyDepth, _ZBufferParams);
+                bool hasSurface = historyDepth != UNITY_RAW_FAR_CLIP_VALUE;
+#endif
+                float depthTolerance = max(0.1, expectedEye * 0.03);
+                invalid = !(projected.w > 0.0 && predicted >= 0.0 && predicted <= 1.0 &&
+                    hasSurface && abs(previousEye - expectedEye) <= depthTolerance);
+#if defined(SSGI_PAIRED_COLOR)
+                [branch] if (invalid && _SsgiRecoverSurfaceHistory != 0 &&
+                    projected.w > 0.0 && predicted >= 0.0 && predicted <= 1.0 && isfinite(expectedEye))
+                    invalid = !TryRecoverPairedSurface(projected, expectedEye, previousUv, previousEye);
+#endif
+                if (!invalid)
+                {
+#if defined(SSGI_PAIRED_COLOR)
+                    color = ReadPairedSurface(previousUv, previousEye);
+#else
+                    float2 boxUv = previousUv * _FullResolution.xy / (2.0 * ceil(_FullResolution.xy * 0.5));
+                    color = _HistoryColorHalfTexture.SampleLevel(sampler_LinearClamp, boxUv, 0).rgb;
+#endif
+                    invalid = !all(isfinite(color));
+                }
+            }
+        }
+    }
+
+    if (invalid)
+    {
+        color = EvaluateMissLighting(positionWS, normalWS, sampleDirection, uv) * _SsgiPreExposure;
+    }
+#if defined(SSGI_PAIRED_COLOR)
+    if (!all(isfinite(color)))
+        return 0.0;
+    color = max(color, 0.0);
+    // HSV value is the maximum RGB channel. A uniform scale preserves hue
+    // and saturation. Only the paired HDR path uses the higher ceiling.
+    float peak = Max3(color.r, color.g, color.b);
+    return color * (10.0 / max(10.0, peak));
+#else
+    return all(isfinite(color)) ? clamp(color, 0.0, 7.0) : 0.0;
+#endif
+}
+
 void ReprojectSsgi(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
     uint2 outputCoord = dispatchThreadId.xy;
     if (any(outputCoord >= (uint2)_OutputResolution.xy))
         return;
 
-    uint2 inputCoord = outputCoord;
-#if defined(HALF_RESOLUTION)
-    inputCoord *= 2;
-#endif
-    inputCoord = min(inputCoord, (uint2)_FullResolution.xy - 1);
+    uint2 inputCoord = SsgiReceiver(outputCoord, SsgiPixelStride(_FullResolution.xy, _OutputResolution.xy));
     float deviceDepth = _DepthPyramid.Load(int3(inputCoord, 0));
     float2 uv = (inputCoord + 0.5) * _FullResolution.zw;
     float3 positionWS = ComputeWorldSpacePosition(uv, deviceDepth, _SsgiInverseViewProjection);
     float3 normalWS = normalize(LoadSceneNormals(inputCoord));
     float3 sampleDirection = GetSampleDirection(outputCoord, normalWS);
     float2 hitUv = _IndirectDiffuseHitPointTexture.Load(int3(outputCoord, 0));
-    bool invalid = any(hitUv < 0.0) || any(hitUv > 1.0);
     float3 color = 0.0;
-
-    if (!invalid)
+    if (deviceDepth != UNITY_RAW_FAR_CLIP_VALUE)
     {
-        float hitDepth = _DepthPyramid.Load(int3(min((uint2)(hitUv * _FullResolution.xy), (uint2)_FullResolution.xy - 1), 0));
-        float2 motion = _MotionVectorTexture.SampleLevel(sampler_LinearClamp, hitUv, 0).xy;
-        float2 previousUv = hitUv - motion + _SsgiJitterDelta;
-        invalid = any(previousUv < 0.0) || any(previousUv > 1.0);
-        if (!invalid)
+        color = ResolveDirection(hitUv, positionWS, normalWS, sampleDirection, uv);
+        bool refine = _SsgiRefine != 0;
+        if (refine && NeedsAnotherDirection(inputCoord))
         {
-            float historyDepth = _HistoryDepthTexture.SampleLevel(sampler_PointClamp, previousUv, 0);
-            float hitLinearDepth = LinearEyeDepth(hitDepth, _ZBufferParams);
-            float historyLinearDepth = LinearEyeDepth(historyDepth, _ZBufferParams);
-            float depthTolerance = max(0.1, hitLinearDepth * 0.03);
-            invalid = abs(historyLinearDepth - hitLinearDepth) > depthTolerance;
-            if (!invalid)
-                color = _HistoryColorHalfTexture.SampleLevel(sampler_LinearClamp, previousUv, 0).rgb;
+            float2 extra = SampleScrambledSobol(outputCoord, (uint)_IndirectDiffuseFrameIndex + 16u);
+            float3 direction = SampleHemisphereCosine(extra.x, extra.y, normalWS);
+            float3 ray;
+            float2 secondUv = -1.0;
+            if (RayMarch(positionWS, direction, inputCoord, deviceDepth, false, ray))
+                secondUv = (floor(ray.xy) + 0.5) * _FullResolution.zw;
+            float3 second = ResolveDirection(secondUv, positionWS, normalWS, direction, uv);
+            color = 0.5 * (color + second);
         }
     }
-
-    if (invalid)
-        color = EvaluateMissLighting(positionWS, normalWS, sampleDirection, uv);
-    if (!(dot(color, color) >= 0.0))
-        color = 0.0;
-    _IndirectDiffuseTextureRW[outputCoord] = float4(clamp(color, 0.0, 7.0), 1.0);
+    _IndirectDiffuseTextureRW[outputCoord] = float4(color, 1.0);
 }
 
+#if defined(SSGI_PAIRED_COLOR)
 [numthreads(SSGI_TILE_SIZE, SSGI_TILE_SIZE, 1)]
-void ReprojectGlobalIllumination(uint3 dispatchThreadId : SV_DispatchThreadID)
+void ReprojectPairedHistory(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
     ReprojectSsgi(dispatchThreadId);
 }
+#endif
 
 [numthreads(SSGI_TILE_SIZE, SSGI_TILE_SIZE, 1)]
-void ReprojectGlobalIlluminationHalf(uint3 dispatchThreadId : SV_DispatchThreadID)
+void ReprojectGlobalIllumination(uint3 dispatchThreadId : SV_DispatchThreadID)
 {
     ReprojectSsgi(dispatchThreadId);
 }

@@ -1,6 +1,6 @@
 # Native rendering in Unity 6.7 and later
 
-This guide covers native rendering in `v0.4.0`. Validation used Unity 6000.7.0f1, URP and Core 17.7.0, Forward+ and D3D12 in the Windows Editor. The package leaves your Renderer, Volume, Quality and project defaults under your control.
+This guide covers native rendering in `v0.6.0`. GI validation used Unity 6000.7.0f1, URP and Core 17.7.0, Forward+ and D3D12 in the Windows Editor. The package leaves your Renderer, Volume, Quality and project defaults under your control.
 
 ## Configure the camera
 
@@ -10,6 +10,31 @@ This guide covers native rendering in `v0.4.0`. Validation used Unity 6000.7.0f1
 4. Disable the native overrides and check the same camera again. A profile node must be enabled for its custom fallback to run.
 
 The renderer bridge reads the actual pass queue in each camera invocation. It also reads the current Volume stack and the camera and Renderer post-processing gates. The snapshot belongs to that invocation. A queued pass is a scheduling signal. The graph and frame events provide separate evidence of output. A misplaced native feature triggers an Editor warning. If AO ownership is uncertain the custom producer stays idle until the order is fixed.
+
+## Surface Cache GI
+
+Use a Renderer with **Surface Cache Global Illumination** and a global Volume with **Surface Cache Global Illumination** enabled. Disable static batching for the target and select **Raw** for the default mesh buffer target. Keep the Tsukuyomi SSGI node disabled when using Surface Cache GI. It can overwrite the native indirect diffuse input on non-lightmapped materials. Use a Renderer without the Surface Cache feature to return to the original lighting path.
+
+Assign one preset to a higher-priority Global Volume with weight 1. Keep the base Surface Cache override active. These are stock URP Volume Profiles. Selection is explicit and independent of scene identity, camera coordinates and material names. The profiles leave GI enablement, intensity, volume size, cascade count and bounce settings to the base Volume.
+
+| Profile under `Presets/` | Transport samples | Volume resolution | Screen lookups | Denoising passes | Patch spatial filtering | Patch samples |
+| --- | ---: | ---: | ---: | ---: | --- | ---: |
+| `SCGIFiltering/SCGI_LowCost.asset` | Inherit | Inherit | 16 | 3 | Inherit | 8 |
+| `SCGIQuality/SCGI_20Samples_64Cells.asset` | 20 | 64 | 16 | 3 | On | 8 |
+| `SCGIQuality/SCGI_28Samples_48Cells.asset` | 28 | 48 | 16 | 3 | On | 8 |
+| `SCGIQuality/SCGI_32Samples_128Cells.asset` | 32 | 128 | 16 | 4 | On | 8 |
+
+Start with the filtering profile and enable patch spatial filtering in the base Volume. When prioritizing transport quality, choose the sample budget and volume resolution separately. A higher resolution can substantially increase memory use.
+
+## Screen Space GI
+
+Enable **Ssgi** in the Tsukuyomi profile and post-processing on the camera. Use Forward or Forward+ with a non-XR Base Game camera. Disable Surface Cache GI on this renderer. Add the **TsukuyomiRP / Screen Space Global Illumination** Volume override to adjust tracing and filtering. Only checked overrides replace the profile settings.
+
+Start with a half-resolution trace, 64 steps, depth thickness 0.1, **Scrambled Sobol** and **Denoise**. **Adaptive Sobol** can trace an extra direction when a valid denoiser history indicates high uncertainty. **Denoise** enables motion-aware temporal reconstruction and adaptive spatial filtering. **Second Denoiser** adds another filtering stage. The final half-resolution signal uses depth-aware bilateral upsampling.
+
+The pass captures opaque color and sky before transparents and post-processing in one full-resolution RGBA16F texture. RGB stores pre-exposed radiance and alpha stores linear eye depth. The next frame separates surfaces and sky during downsampling and reprojection. The HSV value limit of 10 scales all channels together. **Recover Surface History** can search neighboring texels after a depth mismatch. **Skip Occluded Cells** can advance past a fully covered depth region. Both options default to off and apply only to paired HDR input.
+
+Look for `SSGI Capture Opaque And Sky HDR` in Render Graph Viewer. This path requires linear HDR, a perspective skybox camera, fixed resolution, a single-sample 2D target, no camera stack and RGBA16F storage support. Other supported cameras use raw color history. Raw depth remains available for temporal validation on both paths. Newly visible regions and invalid samples use the configured **Ray Miss** fallback. With probe volumes enabled, active APV data can take precedence for nonzero fallback modes. **Debug Output** displays the resolved signal without feeding the visualization into history.
 
 ## Screen-space reflections
 

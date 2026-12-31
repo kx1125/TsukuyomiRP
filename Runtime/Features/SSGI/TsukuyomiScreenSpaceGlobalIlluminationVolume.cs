@@ -10,7 +10,8 @@ namespace Tsukuyomi.Rendering
         None = 0,
         Sky = 1,
         ReflectionProbes = 2,
-        ReflectionProbesAndSky = ReflectionProbes | Sky
+        ReflectionProbesAndSky = ReflectionProbes | Sky,
+        AmbientProbe = 4
     }
 
     [Serializable]
@@ -29,6 +30,8 @@ namespace Tsukuyomi.Rendering
     public sealed class TsukuyomiScreenSpaceGlobalIlluminationVolume : VolumeComponent
     {
         public BoolParameter enable = new(false);
+        public BoolParameter recoverSurfaceHistory = new(false);
+        public BoolParameter skipOccludedCells = new(false);
         public BoolParameter debugOutput = new(false);
         public BoolParameter halfResolution = new(true);
         public ClampedFloatParameter depthBufferThickness = new(0.1f, 0.0f, 0.5f);
@@ -54,6 +57,9 @@ namespace Tsukuyomi.Rendering
         public readonly float DenoiserRadius;
         public readonly bool SecondDenoiser;
         public readonly bool HalfResolutionDenoiser;
+        public readonly TsukuyomiSsgiSampling Sampling;
+        public readonly bool RecoverSurfaceHistory;
+        public readonly bool SkipOccludedCells;
 
         public bool IsActive => Enabled && MaxRaySteps > 0;
 
@@ -73,6 +79,9 @@ namespace Tsukuyomi.Rendering
                     hash = hash * 31 + DenoiserRadius.GetHashCode();
                     hash = hash * 31 + (SecondDenoiser ? 1 : 0);
                     hash = hash * 31 + (HalfResolutionDenoiser ? 1 : 0);
+                    hash = hash * 31 + (int)Sampling;
+                    hash = hash * 31 + (RecoverSurfaceHistory ? 1 : 0);
+                    hash = hash * 31 + (SkipOccludedCells ? 1 : 0);
                     return hash;
                 }
             }
@@ -92,6 +101,11 @@ namespace Tsukuyomi.Rendering
             Denoise = Resolve(volume?.denoise, profile.SsgiDenoise);
             DenoiserRadius = Resolve(volume?.denoiserRadius, profile.SsgiDenoiserRadius);
             SecondDenoiser = Resolve(volume?.secondDenoiser, profile.SsgiSecondDenoiser);
+            Sampling = profile.SsgiSampling == TsukuyomiSsgiSampling.AdaptiveSobol
+                ? TsukuyomiSsgiSampling.AdaptiveSobol
+                : TsukuyomiSsgiSampling.ScrambledSobol;
+            RecoverSurfaceHistory = Resolve(volume?.recoverSurfaceHistory, false);
+            SkipOccludedCells = Resolve(volume?.skipOccludedCells, false);
             HalfResolutionDenoiser = Resolve(volume?.halfResolutionDenoiser, profile.SsgiHalfResolutionDenoiser);
         }
 

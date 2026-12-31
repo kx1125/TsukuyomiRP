@@ -3,9 +3,12 @@
 #pragma only_renderers d3d11 vulkan metal
 #pragma kernel CopyNormals
 #pragma kernel ValidateHistory
-#pragma kernel TemporalAccumulation
+#pragma kernel ReconstructDiffuse
+#pragma kernel SaveTurn
+#pragma kernel ReconstructReturn SSGI_RESTORE_TURN
 
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+#include "SsgiSampling.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareNormalsTexture.hlsl"
 #include "Packages/tsukuyomi.render-pipelines.universal/ShaderLibrary/DenoiseUtils.hlsl"
 
@@ -29,6 +32,8 @@ float4x4 _SsgiInverseViewProjection;
 float4x4 _SsgiPreviousInverseViewProjection;
 float2 _SsgiJitterDelta;
 int _HistoryValid;
+int _SsgiFilteredInput;
+int _SsgiPairedInput;
 float _TsukuyomiHistoryExposure;
 
 [numthreads(SSGI_TILE_SIZE, SSGI_TILE_SIZE, 1)]
@@ -71,32 +76,278 @@ void ValidateHistory(uint3 dispatchThreadId : SV_DispatchThreadID)
     _HistoryValidationTextureRW[coord] = valid;
 }
 
-[numthreads(SSGI_TILE_SIZE, SSGI_TILE_SIZE, 1)]
-void TemporalAccumulation(uint3 dispatchThreadId : SV_DispatchThreadID)
+// Keep color-space tests in current pre-exposure. Reprojection addresses the
+// representative receiver, including the last row/column of odd targets.
+bool ReprojectSignal(uint2 pixel, uint stride, out float4 previous, out float speed)
 {
-    uint2 coord = dispatchThreadId.xy;
+    previous = 0.0;
+    float2 motion = _MotionVectorTexture.Load(int3(pixel, 0)).xy;
+    float2 offset = (_SsgiJitterDelta - motion) * _FullResolution.xy;
+    float2 p = pixel + offset;
+    speed = length(motion * _FullResolution.xy);
+    if (!_HistoryValid || _HistoryValidationTexture.Load(int3(pixel, 0)) == 0 ||
+        !all(isfinite(p)) || any(p < -0.5) || any(p >= _FullResolution.xy - 0.5))
+        return false;
+
+    float2 uv = SsgiSignalUv(p, stride, _SignalResolution.zw);
+    previous = _HistoryIndirectDiffuseTexture.SampleLevel(sampler_LinearClamp, uv, 0);
+    previous.rgb *= _TsukuyomiHistoryExposure;
+    if (!(previous.a > 0.0) || !all(isfinite(previous)))
+    {
+        previous = 0.0;
+        return false;
+    }
+
+    return true;
+}
+
+float SurfaceWeight(uint2 p, float depth, float3 normal)
+{
+    float z = LinearEyeDepth(_CameraDepthTexture.Load(int3(p, 0)), _ZBufferParams);
+    float dz = (z - depth) / max(0.015, depth * 0.018);
+    float nd = dot(normal, LoadSceneNormals(p));
+    return exp2(-dz * dz) * smoothstep(0.82, 0.98, nd);
+}
+
+struct ColorBounds
+{
+    float3 mean;
+    float3 sigma;
+    float weight;
+};
+
+ColorBounds GatherBounds(int2 coord, uint stride, bool wide)
+{
+    uint2 center = SsgiReceiver((uint2)coord, stride);
+    float z = LinearEyeDepth(_CameraDepthTexture.Load(int3(center, 0)), _ZBufferParams);
+    float3 normal = LoadSceneNormals(center);
+    float3 sum = 0.0, square = 0.0;
+    float total = 0.0;
+    // Decorrelate the eight supporting taps without changing ray count.
+    // The second reconstruction and thin/discontinuous surfaces stay local.
+    uint seed = (uint)coord.x * 1597334677u ^ (uint)coord.y * 3812015801u;
+    int radius = wide ? 2 + (int)((seed >> 18u) % 6u) : 1;
+    int twist = wide ? (int)((seed >> 8u) % (uint)(2 * radius + 1)) - radius : 0;
+    [unroll] for (int y = -1; y <= 1; ++y)
+    {
+        [unroll] for (int x = -1; x <= 1; ++x)
+        {
+            int2 q = coord + int2(x * radius - y * twist, y * radius + x * twist);
+            if (any(q < 0) || any(q >= (int2)_SignalResolution.xy))
+                continue;
+
+            float4 s = _InputIndirectDiffuseTexture.Load(int3(q, 0));
+            float w = (x == 0 && y == 0) ? 1.0 : SurfaceWeight(SsgiReceiver((uint2)q, stride), z, normal);
+            sum += w * s.rgb;
+            square += w * s.rgb * s.rgb;
+            total += w;
+        }
+    }
+
+    ColorBounds b;
+    b.weight = total;
+    b.mean = sum / max(total, 1e-6);
+    b.sigma = sqrt(max(0.0, square / max(total, 1e-6) - b.mean * b.mean));
+    return b;
+}
+
+// Scale all three channels together when the projected color leaves the
+// neighborhood bounds. Independent channel clipping changes the hue of bounce light.
+float3 ClipEstimate(float3 history, ColorBounds b, float extent, out float rejection)
+{
+    float3 delta = history - b.mean;
+    float3 size = b.sigma * extent + 0.12 * b.mean + 0.008;
+    float3 deviation = abs(delta) / size;
+    float distance = Max3(deviation.r, deviation.g, deviation.b);
+    rejection = smoothstep(1.0, 3.0, distance);
+    return b.mean + delta / max(1.0, distance);
+}
+
+float4x4 _SsgiPreviousClipFromCurrent;
+
+float2 ProjectedUv(float4 clip)
+{
+    float2 xy = clip.xy / max(clip.w, 1e-6);
+#if UNITY_UV_STARTS_AT_TOP
+    xy.y = -xy.y;
+#endif
+    return xy * 0.5 + 0.5;
+}
+
+// Compare object motion to the camera-only projection of this surface.
+// A fast pan over a static wall can still be a subpixel reprojection.
+float ReceiverMotion(uint2 pixel, float speed)
+{
+    if (speed <= 0.4)
+        return speed;
+
+    float2 uv = (pixel + 0.5) * _FullResolution.zw;
+    float depth = _CameraDepthTexture.Load(int3(pixel, 0));
+    float4 clip = ComputeClipSpacePosition(uv, depth);
+    float4 prior = mul(_SsgiPreviousClipFromCurrent, clip);
+    float2 measured = uv - _MotionVectorTexture.Load(int3(pixel, 0)).xy + _SsgiJitterDelta;
+    float residual = length((ProjectedUv(prior) - measured) * _FullResolution.xy);
+    return prior.w > 0.0 && isfinite(residual) ? residual : speed;
+}
+
+// Store one past view only when a rapid rotation begins. One RG32 texel
+// holds positive radiance, linear depth and an octahedral normal.
+RWTexture2D<uint2> _SsgiTurnOutput;
+
+[numthreads(SSGI_TILE_SIZE, SSGI_TILE_SIZE, 1)]
+void SaveTurn(uint3 id : SV_DispatchThreadID)
+{
+    uint2 q = id.xy;
+    if (any(q >= (uint2)_SignalResolution.xy))
+        return;
+
+    uint stride = SsgiPixelStride(_FullResolution.xy, _SignalResolution.xy);
+    uint2 p = SsgiReceiver(q, stride);
+    float depth = _HistoryDepthTexture.Load(int3(p, 0));
+    float4 surface = _HistoryNormalTexture.Load(int3(p, 0));
+    float3 normal = surface.xyz;
+    float4 history = _HistoryIndirectDiffuseTexture.Load(int3(q, 0));
+    bool usable = history.a >= 4.0 && all(isfinite(history));
+    float z = LinearEyeDepth(depth, _ZBufferParams);
+    uint2 packed = 0u;
+    if (depth != UNITY_RAW_FAR_CLIP_VALUE && z < 65504.0 && usable && dot(normal, normal) > 0.5)
+    {
+        uint2 oct = (uint2)round(saturate(PackNormalOctQuadEncode(normalize(normal)) * 0.5 + 0.5) * 255.0);
+        packed.x = PackToR11G11B10f(clamp(history.rgb, 0.0, 65000.0));
+        packed.y = f32tof16(z) | (oct.x << 16u) | (oct.y << 24u);
+    }
+    _SsgiTurnOutput[q] = packed;
+}
+
+#if defined(SSGI_RESTORE_TURN)
+Texture2D<uint2> _SsgiTurnSource;
+float4x4 _SsgiTurnFromCurrent;
+float _SsgiTurnExposure;
+
+// Reuse only a stationary, depth- and normal-matched surface which was
+// visible in the saved view. Reject object motion and changed illumination.
+bool RecoverTurn(uint2 pixel, uint stride, ColorBounds b, inout float4 previous)
+{
+    float depth = _CameraDepthTexture.Load(int3(pixel, 0));
+    if (depth == UNITY_RAW_FAR_CLIP_VALUE)
+        return false;
+
+    float2 uv = (pixel + 0.5) * _FullResolution.zw;
+    float4 clip = ComputeClipSpacePosition(uv, depth);
+    float4 anchor = mul(_SsgiTurnFromCurrent, clip);
+    float2 anchorUv = ProjectedUv(anchor);
+    if (anchor.w <= 0.0 || !all(isfinite(anchor)) || any(anchorUv < 0.0) || any(anchorUv >= 1.0))
+        return false;
+
+    float4 prior = mul(_SsgiPreviousClipFromCurrent, clip);
+    float2 motion = _MotionVectorTexture.Load(int3(pixel, 0)).xy;
+    float2 observed = uv - motion + _SsgiJitterDelta;
+    float2 error = abs(ProjectedUv(prior) - observed) * _FullResolution.xy;
+    if (prior.w <= 0.0 || !all(error < 1.5))
+        return false;
+
+    int2 q = (int2)round((anchorUv * _FullResolution.xy - 0.5) / stride);
+    if (any(q < 0) || any(q >= (int2)_SignalResolution.xy))
+        return false;
+
+    uint2 packed = _SsgiTurnSource.Load(int3(q, 0));
+    float z = f16tof32(packed.y & 65535u);
+    float expected = LinearEyeDepth(anchor.z / anchor.w, _ZBufferParams);
+    if (!(z > 0.0 && abs(z - expected) < max(0.015, expected * 0.0075)))
+        return false;
+
+    float2 oct = float2((packed.y >> 16u) & 255u, packed.y >> 24u);
+    float3 normal = UnpackNormalOctQuadEncode(oct * (2.0 / 255.0) - 1.0);
+    if (!(dot(normal, LoadSceneNormals(pixel)) > 0.95))
+        return false;
+
+    float3 color = UnpackFromR11G11B10f(packed.x) * _SsgiTurnExposure;
+    float3 tolerance = 3.0 * b.sigma + 0.6 * b.mean + 0.04;
+    if (!all(abs(color - b.mean) < tolerance))
+        return false;
+
+    // Only replace weak support near an outgoing edge or a disocclusion.
+    float2 margin = min(observed, 1.0 - observed);
+    float confidence = previous.a > 0.0 ? 1.0 - smoothstep(0.02, 0.22, min(margin.x, margin.y)) : 1.0;
+    if (confidence <= 0.0)
+        return false;
+
+    previous = lerp(previous, float4(color, 14.0), confidence);
+    return true;
+}
+#endif
+
+[numthreads(SSGI_TILE_SIZE, SSGI_TILE_SIZE, 1)]
+#if defined(SSGI_RESTORE_TURN)
+void ReconstructReturn(uint3 id : SV_DispatchThreadID)
+#else
+void ReconstructDiffuse(uint3 id : SV_DispatchThreadID)
+#endif
+{
+    uint2 coord = id.xy;
     if (any(coord >= (uint2)_SignalResolution.xy))
         return;
 
-    float2 uv = (coord + 0.5) * _SignalResolution.zw;
-    uint2 fullCoord = min((uint2)(uv * _FullResolution.xy), (uint2)_FullResolution.xy - 1);
-    float2 motion = _MotionVectorTexture.Load(int3(fullCoord, 0)).xy;
-    float2 previousUv = uv - motion + _SsgiJitterDelta;
-    bool valid = _HistoryValid != 0
-        && _HistoryValidationTexture.Load(int3(fullCoord, 0)) != 0
-        && all(previousUv >= 0.0)
-        && all(previousUv <= 1.0);
-
+    uint stride = SsgiPixelStride(_FullResolution.xy, _SignalResolution.xy);
+    uint2 pixel = SsgiReceiver(coord, stride);
     float4 current = _InputIndirectDiffuseTexture.Load(int3(coord, 0));
-    if (!valid)
+    float4 previous;
+    float speed;
+    // A global reset has no matching raw lighting. Display the fallback for
+    // this frame, but do not let it seed either temporal estimator.
+    if (_HistoryValid == 0)
     {
-        _OutputIndirectDiffuseHistoryRW[coord] = float4(current.rgb, 1.0);
+        _OutputIndirectDiffuseHistoryRW[coord] = float4(current.rgb, 0.0);
         return;
     }
 
-    float4 history = _HistoryIndirectDiffuseTexture.SampleLevel(sampler_LinearClamp, previousUv, 0);
-    history.rgb *= _TsukuyomiHistoryExposure;
-    float sampleCount;
-    float historyWeight = DenoiseTemporalHistoryWeight(history.a, 32.0, 0.95, sampleCount);
-    _OutputIndirectDiffuseHistoryRW[coord] = float4(lerp(current.rgb, history.rgb, historyWeight), sampleCount);
+    bool valid = ReprojectSignal(pixel, stride, previous, speed);
+    ColorBounds b = GatherBounds(coord, stride, _SsgiPairedInput != 0 && _SsgiFilteredInput == 0);
+#if defined(SSGI_RESTORE_TURN)
+    if (RecoverTurn(pixel, stride, b, previous))
+        valid = true;
+#endif
+    if (!valid)
+    {
+        float seed = smoothstep(2.0, 7.0, b.weight) * 0.75;
+        _OutputIndirectDiffuseHistoryRW[coord] = float4(lerp(current.rgb, b.mean, seed), 1.0);
+        return;
+    }
+
+    speed = ReceiverMotion(pixel, speed);
+
+    // The second input is already temporally integrated. Its local variance
+    // is narrower, and a second long average delays convergence after a turn.
+    if (_SsgiFilteredInput != 0)
+    {
+        float rejection;
+        float3 clipped = ClipEstimate(previous.rgb, b, 1.5, rejection);
+        float count = min(previous.a + 1.0, lerp(12.0, 4.0, smoothstep(0.5, 12.0, speed)));
+        count = lerp(count, 1.0, rejection);
+        _OutputIndirectDiffuseHistoryRW[coord] = float4(lerp(clipped, current.rgb, rcp(count)), count);
+        return;
+    }
+
+    float moving = smoothstep(0.4, 12.0, speed);
+    float rejection;
+    float3 clipped = ClipEstimate(previous.rgb, b, lerp(4.0, 2.75, moving), rejection);
+    // A single random direction can be very different from accumulated radiance.
+    // Require a well-supported change before shortening a valid history.
+    float support = smoothstep(2.0, 7.0, b.weight);
+    if (_SsgiPairedInput != 0)
+    {
+        // Rare bright openings produce isolated impulses. Reuse current
+        // geometry-matched taps only in the first, noisy reconstruction.
+        const float3 y = float3(0.2126, 0.7152, 0.0722);
+        float spread = dot(y, b.sigma) / max(0.05, dot(y, b.mean));
+        float noisy = smoothstep(0.35, 1.2, spread);
+        current.rgb = lerp(current.rgb, b.mean, support * noisy);
+    }
+    float trust = support * lerp(0.04, 0.35, moving);
+    float abrupt = smoothstep(0.5, 1.0, rejection) * support;
+    float3 history = lerp(previous.rgb, clipped, lerp(trust, 0.68, abrupt));
+    float count = min(previous.a + 1.0, lerp(48.0, 20.0, moving));
+    count = lerp(count, min(count, 6.0), abrupt);
+    float3 filtered = lerp(history, current.rgb, rcp(count));
+    _OutputIndirectDiffuseHistoryRW[coord] = float4(filtered, count);
 }

@@ -1,8 +1,20 @@
 # Changelog
 
-The `main` branch supports Unity 6.7 and later. The current release uses the Git tag `v0.4.0` and package version `0.4.0`. The Unity 6.7 releases through 0.3.0 keep their `6.7/` tag prefix.
+The `main` branch supports Unity 6.7 and later. The current package version is `0.6.0` with Git tag `v0.6.0`. The Unity 6.7 releases through 0.3.0 keep their `6.7/` tag prefix.
 
 ## [Unreleased]
+
+## [0.6.0] - 2026-12-31
+
+### Added
+
+- Four [Surface Cache GI profiles](Documentation~/NativeRendering.md#surface-cache-gi) provide a filtering-only option and three transport and resolution budgets. They leave activation and intensity to the project's base Volume.
+- [Screen Space GI](Documentation~/NativeRendering.md#screen-space-gi) can capture opaque HDR color, sky and eye depth together. An optional second Sobol ray refines uncertain samples. Surface history recovery and covered-cell skipping are opt-in Volume settings.
+
+### Changed
+
+- SSGI aligns half-resolution samples with full-resolution depth and motion, including odd image sizes. The denoiser validates surfaces, clips reprojected lighting, adapts the filter radius and can reuse a short-lived view after rapid turns.
+- Eligible HDR cameras limit each ray's brightest channel to 10 while preserving hue. Other supported cameras keep the raw camera history path.
 
 ## [0.4.0] - 2026-12-29
 
